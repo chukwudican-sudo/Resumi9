@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test \"app/**/*.test.ts\"",
+    "test": "tsx --test \"app/**/*.test.ts\" \"scripts/*.test.ts\"",
     "postinstall": "node scripts/copy-pdf-worker.mjs"
   },
   "dependencies": {

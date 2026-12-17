@@ -62,7 +62,7 @@ it.
 - **Resumi9 is multi-user.** Every fix must be general. Nothing tuned to one
   profile, one posting, or one person's rules.
 - **Never write to Alex's own account or profile data.**
-- `npx tsx --test "app/**/*.test.ts"` is the suite. `npm run build` typechecks
+- `npm test` is the suite (`app/**/*.test.ts` and `scripts/*.test.ts`). `npm run build` typechecks
   the app. There is no ESLint config — `next lint` offers to create one, which
   is why `rawRows.test.ts` enforces by reading source.
 - Every exported function in `app/server/db/repository.ts` takes `userId`
@@ -74,6 +74,13 @@ it.
 - Migrations live in `drizzle/`, are applied by Alex in the Supabase SQL
   editor, and enable RLS with no policies on anything the browser must not
   reach.
+- **The repository is PUBLIC.** Nothing derived from the database may be
+  written inside the working tree — see `scripts/backup.ts/safeRoot`, which
+  refuses it, and the test that keeps it refusing.
+- The connection pool is `max: 1`. Inside a transaction, use the `tx` handed
+  to you and never `db`: a second query through the pool waits for the one
+  connection the transaction is holding, and neither can finish. It has cost
+  this project a committed migration and a five-minute deadlock.
 - **No AI attribution in commits.** No `Co-Authored-By`, no "Generated with".
 
 ## Working with Alex

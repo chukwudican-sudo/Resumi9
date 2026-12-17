@@ -23,6 +23,13 @@ const isPublic = createRouteMatcher([
    * its own on top.
    */
   '/api/feedback',
+  /*
+   * The daily heartbeat. Vercel's cron arrives with no session — it is not a
+   * person — so a protected path would answer 401 to the one request that
+   * keeps the database from pausing. The route checks CRON_SECRET itself
+   * when one is set.
+   */
+  '/api/cron/(.*)',
 ]);
 
 /**
