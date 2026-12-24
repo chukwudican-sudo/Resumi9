@@ -10,6 +10,8 @@ import { gapsAfterEdit, rescore } from '../../../../lib/requirementMatch';
 import { moveLine, readMove } from '../../../../lib/sectionMove';
 import { couldComeBack, readRestore, restoreLine, withRestored, type Restore } from '../../../../lib/restore';
 import { MAX_SKILL_LINES, cappedSkills, droppedKey, fitToPages, type DroppedEntry } from '../../../../lib/fit';
+import { fitLine, readFit } from '../../../../lib/fitRequest';
+import { filledLine, withProfileBullets } from '../../../../lib/bulletFloor';
 import { planSections, withSectionMoved } from '../../../../lib/sections';
 import { renderResumeLatex } from '../../../../lib/latexEngine';
 import { compileWithMeta } from '../../../../server/pdf';
@@ -401,6 +403,79 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   }
 
   /*
+   * Fitting to a page count, done by the app rather than asked of the model.
+   *
+   * This is the path behind "Ask it to fix this — free" under a failing page
+   * rule. That button prefills "Cut it down to 1 page." and, until now, the
+   * sentence went to the model as a surgical edit: "cut" licenses no removal,
+   * so the guard put back every entry the model dropped and the person was
+   * told nothing had changed. See fitRequest.ts — and examples.ts, which
+   * stopped suggesting this wording for exactly this reason while ruleCheck.ts
+   * went on prefilling it.
+   *
+   * Nothing here can invent a word. The fitter only ever takes things off,
+   * ranked against the posting, and it will not spend a pin — so a rule that
+   * says "always include X" still holds, and when what is left cannot reach
+   * the target it says so instead of cutting into a promise.
+   */
+  const fit = readFit(answer ? `${instruction} ${answer}` : instruction);
+  if (fit && fit.only) {
+    const fitted = await fitToPages(structure, {
+      target: fit.target,
+      // The number came from the person, not from the app's reading of a rule.
+      targetIsTheirs: true,
+      cuts: [],
+      posting: postingText,
+      pinned: pins,
+      measure: async (candidate: ResumeStructure) => {
+        try {
+          return (await compileWithMeta(renderResumeLatex(candidate))).pages;
+        } catch (err) {
+          console.error('[Resumi9] Could not measure a resume being fitted:', err);
+          return null;
+        }
+      },
+      affords: () => affords(deadline, COMPILE_ESTIMATE_MS),
+    });
+
+    /*
+     * Already short enough, so no version and no edit spent.
+     *
+     * Pressing the button on a resume that now fits — because something else
+     * changed underneath the notice — used to save a copy with a change log
+     * describing work nobody did.
+     */
+    if (!fitted.dropped.length && !fitted.log.length) {
+      await finished();
+      return NextResponse.json({
+        noChange: true,
+        message:
+          fitted.pages !== null && fitted.pages <= fit.target
+            ? `It already fits on ${fit.target === 1 ? 'one page' : `${fit.target} pages`}.`
+            : 'Nothing could come off without breaking something you asked to keep.',
+        log: fitted.warnings,
+        editsLeft: FREE_EDITS - spent,
+      });
+    }
+
+    const resumeId = await saveResume(userId, params.id, {
+      structure: fitted.structure,
+      matchScore: current.matchScore,
+      missingRequirements: (current.missingRequirements as string[]) ?? [],
+      log: [`You asked: "${instruction}"`, fitLine(fit.target), ...fitted.log],
+      warnings: fitted.warnings,
+      estimatedPages: current.estimatedPages,
+      pageCount: fitted.pages,
+      // Whatever came off is recorded, so "put it back" can find it.
+      dropped: [...kept, ...fitted.dropped],
+      pins,
+      mode: 'instructed',
+    });
+    await finished();
+    return NextResponse.json({ resumeId, editsLeft: FREE_EDITS - spent - 1 });
+  }
+
+  /*
    * What the app took off this resume, named for the model.
    *
    * Names and dates only — never the bullets. The model does not need them:
@@ -635,6 +710,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
         wholeRecord(profileStructure ?? {}),
         ...supporting.map((fact) => fact.text),
       ]),
+      /*
+       * Their profile and their answered facts, as a source in their own
+       * right — without this resume, which `record` above already carries.
+       *
+       * This is what lets a bullet for an entry that was NOT on the previous
+       * version survive. See honesty.ts/ownRecord.
+       */
+      wholeRecord(profileStructure ?? {}, supporting.map((fact) => fact.text)),
     );
     at = 'honesty_emptied';
     const honest = applyFlags(resolved.structure, flags, 'the previous version');
@@ -717,7 +800,20 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const namedToo = restore ? `${instruction} ${restore.entries.map((e) => e.name).join(' ')}` : instruction;
     const scope = readScope(answer ? `${namedToo} ${answer}` : namedToo, structure, wholeResume);
     const held = onlyWhereAsked(structure, restored, scope);
-    const edited = held.structure;
+
+    /*
+     * No entry leaves here as a heading over nothing.
+     *
+     * After the scope hold, so what gets filled is not read as a rewrite the
+     * model made, and before the page measurement below, so the lines are
+     * counted. See bulletFloor.ts: an entry that was not on the previous
+     * version has no source in the provenance index, so every bullet written
+     * for it resolves to nothing and the honesty check deletes them all. That
+     * is how "Replace project A with project B" produced a B with no bullets
+     * and a resume that said "not finished yet".
+     */
+    const floored = withProfileBullets(held.structure, profileStructure);
+    const edited = floored.structure;
     if (held.frozen.length) {
       console.error(`[Resumi9] An edit rewrote ${held.frozen.join(', ')}, which it was not asked about.`);
     }
@@ -890,6 +986,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
             ]
           : []),
         ...(move ? [moveLine(move), ORDER_IS_LOCAL] : []),
+        /*
+         * An entry that came back empty, given its own lines back.
+         *
+         * Said out loud because the bullets are the PROFILE'S wording, not
+         * this resume's — the same caution the guard's restore notice takes.
+         * See bulletFloor.ts.
+         */
+        ...(floored.filled.length ? [filledLine(floored.filled)] : []),
         // What the edit was held to, and how to ask for it everywhere.
         ...(held.frozen.length ? [frozenLine(held.frozen, scope.named)] : []),
         ...surfaced.log,

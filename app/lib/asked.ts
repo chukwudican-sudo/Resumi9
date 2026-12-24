@@ -94,7 +94,14 @@ const MAYBE = /\b(cut|cutting|lose|losing|ditch|ditching|without|no longer)\b/i;
 const MEANS_BOTH = /\b(cut|cutting|lose|losing|ditch|ditching)\b/i;
 
 /** Anything that turns the sentence into a refusal or a question about one. */
-const NEGATION = /\b(don'?t|do not|never|instead of|rather than|avoid|stop|not)\b/i;
+/*
+ * "in place of" belongs here beside "instead of", and only ever looked for
+ * BEHIND a verb — so "put Rate Limit Lab in place of Kudi Kitchen" still
+ * takes Kudi Kitchen off, while "in place of dropping Aegon, trim the
+ * bullets" refuses the drop it governs. The sentence-wide part-word test
+ * used to hide this one; per verb, it has to be said.
+ */
+const NEGATION = /\b(don'?t|do not|never|instead of|in place of|rather than|avoid|stop|not)\b/i;
 const ASKING = /^\s*(why|what|how|did|does|do|can|could|should|is|are|was|were|would)\b/i;
 
 /**
@@ -114,7 +121,16 @@ const ASKING = /^\s*(why|what|how|did|does|do|can|could|should|is|are|was|were|w
  * "remove Aegon and shorten Droady" is not a list of two removals, and that
  * distinction is the only thing making this safe to read at all.
  */
-const GLUE = /^[\s,;&]*(?:and|&|plus|also|as\s+well\s+as)?[\s,;&]*(?:the|my|that)?\s*$/i;
+/*
+ * A kind noun may sit in the glue: "the A project and the B project" is one
+ * list of two, and this used to stop dead at the first one's own noun. The
+ * real sentence it cost: "Drop the Kudi Kitchen project and the Rate Limit
+ * Lab project" licensed Kudi Kitchen and left Rate Limit Lab to be restored.
+ * Safe for the same reason the rest of the glue is — a noun is not a verb, so
+ * it cannot be the start of a second request.
+ */
+const GLUE =
+  /^[\s,;&]*(?:entr(?:y|ies)|projects?|jobs?|roles?|positions?|experiences?)?[\s,;&]*(?:and|&|plus|also|as\s+well\s+as)?[\s,;&]*(?:the|my|that)?\s*$/i;
 
 const PART =
   /\b(bullets?|lines?|points?|sentences?|clauses?|words?|phrases?|parts?|bits?|mentions?|references?|details?|numbers?|metrics?|percentages?|dates?|titles?|summary|sections?|skills?)\b/i;
@@ -301,6 +317,45 @@ export function readInstruction(text: string, source: ResumeStructure): Asked {
   const refused = !verb || words.trimEnd().endsWith('?') || ASKING.test(words) || negated(verb.index);
 
   const aboutParts = PART.test(words);
+
+  /**
+   * Whether a part-word is bound to THIS verb's object.
+   *
+   * `aboutParts` asks the question of the whole sentence, and that is the
+   * reading the questions below still want. It is the wrong reading for a
+   * grant: a sentence does more than one thing, and the part-word of one
+   * request was answering for another. "Drop the Kudi Kitchen project and the
+   * Rate Limit Lab project, and cut FraudWatch to its first 2 bullets" says
+   * "bullets" about FraudWatch, and both drops lost their licence to it — the
+   * guard put both projects back and told the person their own instruction
+   * had been undone. 62 saved versions carry that shape; it is the single
+   * biggest cause of a removal coming back.
+   *
+   * Bound means: between the verb and the name it acts on, or hanging off the
+   * end of that name. Both halves earn their place. "Remove the second bullet
+   * from Droady" puts it in front — the entry is named but the object is a
+   * line of it, and granting that would delete an employer. "drop the MealApp
+   * bullet starting 'Cut transient-failure'" puts it behind, where it is
+   * still the MealApp bullet and not MealApp. The tail stops at the next
+   * punctuation so it cannot reach into the next request.
+   */
+  const partBoundTo = (verbAt: number, nameEnd: number, limit: number): boolean => {
+    const head = words.slice(verbAt, nameEnd);
+    /*
+     * The tail stops at the first thing that ends the noun phrase: a mark, a
+     * joiner, the end of the half of a swap that says what goes, or 40
+     * characters. Each one is a case that went wrong without it. Without the
+     * joiner, "Remove MealApp and tighten the Aegon bullets" read as being
+     * about bullets and MealApp came back. Without the swap limit, "Replace
+     * the MealApp project with the LedgerFlow project from my profile with
+     * its bullets" reached past "with" and took the incoming half's word as
+     * its own, which is the same mistake outgoingHalf exists to prevent.
+     */
+    const after = words.slice(nameEnd, Math.max(nameEnd, limit));
+    const stop = /[,;.!?()]|\s+(?:and|but|then|also|plus)\s+/.exec(after);
+    const tail = after.slice(0, stop ? stop.index : Math.min(after.length, 40));
+    return PART.test(head + tail);
+  };
   const kindsNamed = (Object.keys(KIND) as EntryKind[]).filter((kind) => KIND[kind].test(words));
 
   /*
@@ -330,7 +385,7 @@ export function readInstruction(text: string, source: ResumeStructure): Asked {
 
   const grants: Grant[] = [];
   let tied: string[] = [];
-  if (removal && !refused && !aboutParts) {
+  if (removal && !refused) {
     /*
      * The NAME wins, and a kind word only breaks a tie between two of them.
      *
@@ -378,6 +433,9 @@ export function readInstruction(text: string, source: ResumeStructure): Asked {
       // Negation is per verb: "instead of removing Aegon, delete Droady"
       // licenses neither, and "remove Aegon, don't touch Droady" licenses one.
       if (negated(from)) continue;
+      // The opener of such a refusal licenses nothing either — it is the word
+      // the refusal is made with, not a removal of the name after it.
+      if (/^(?:instead|in)\b/i.test(at[0]) && INSTEAD_OF_REMOVING.test(words)) continue;
 
       const taken = new Set(grants.map((g) => `${g.kind}:${norm(g.name)}`));
       const after = named
@@ -390,7 +448,10 @@ export function readInstruction(text: string, source: ResumeStructure): Asked {
         )
         .sort((a, b) => a.at - b.at);
       const nearest = after[0];
-      const sharing = after.filter((f) => f.at === nearest?.at);
+      if (!nearest) continue;
+      // The part-word only disqualifies the verb whose object it belongs to.
+      if (partBoundTo(from, nearest.end, out.to)) continue;
+      const sharing = after.filter((f) => f.at === nearest.at);
 
       /*
        * The kind word that breaks a tie is the one in THIS verb's clause.
@@ -444,12 +505,45 @@ export function readInstruction(text: string, source: ResumeStructure): Asked {
         for (const next of after) {
           if (next.at <= previous.at) continue;
           if (!GLUE.test(words.slice(previous.end, next.at))) break;
-          // Two entries at one spot is the ambiguous case, not a list.
-          if (after.some((other) => other.at === next.at && other.grant.kind !== next.grant.kind)) break;
-          if (!grants.some((g) => g.kind === next.grant.kind && norm(g.name) === norm(next.grant.name))) {
-            grants.push(next.grant);
+
+          /*
+           * A name in two sections is a tie, and the kind word breaks it here
+           * too.
+           *
+           * This used to stop the list dead at any such name, without asking
+           * what the sentence said about it. "Remove the Rate Limit Lab,
+           * MeetAlex Portfolio and Kudi Kitchen projects from Technical
+           * Projects" licensed the first two and gave up on the third,
+           * because this profile has a Kudi Kitchen job as well as a Kudi
+           * Kitchen project — so the person was told their instruction was
+           * "not clear enough to act on" by a sentence that says "projects"
+           * twice. An entry that answers to two sections could never be
+           * removed in a list, however the sentence was worded.
+           *
+           * Same `deciding` the head of the list already used: the clause's
+           * kind word, falling back to the sentence's. Only a tie it cannot
+           * break still stops the list.
+           */
+          const alsoHere = after.filter((other) => other.at === next.at);
+          let take = next;
+          if (alsoHere.length > 1) {
+            const narrowedHere = deciding.length
+              ? alsoHere.filter((other) => deciding.includes(other.grant.kind))
+              : alsoHere;
+            const distinctHere = narrowedHere.filter(
+              (f, i) =>
+                narrowedHere.findIndex(
+                  (other) => other.grant.kind === f.grant.kind && norm(other.grant.name) === norm(f.grant.name),
+                ) === i,
+            );
+            if (distinctHere.length !== 1) break;
+            take = distinctHere[0];
           }
-          previous = next;
+
+          if (!grants.some((g) => g.kind === take.grant.kind && norm(g.name) === norm(take.grant.name))) {
+            grants.push(take.grant);
+          }
+          previous = take;
         }
       }
       else if (distinct.length > 1 && !grants.length && !tied.length) {

@@ -1046,3 +1046,66 @@ test('a span deeper in the sentence still cuts', () => {
     'Wrote the migration that moved 2.1M rows',
   );
 });
+
+// ── the person's own profile is a source ───────────────────────────────────
+//
+// An edit compares against the version on screen, which is right for a rewrite
+// and wrong for an entry that was not on it. One real log, end to end:
+//
+//     You asked: "Give the Resumi project 2 bullets from my profile: …"
+//     Removed 2 bullets that were not based on anything in the previous version.
+//     Resumi had nothing left under it afterwards, so it was taken off rather
+//     than printed as a heading over nothing.
+//
+// They asked for bullets from their profile and were told their profile is not
+// a source.
+
+test('a bullet their profile already says is not an invention', () => {
+  const profile =
+    'Built the Resumi tailoring app in Next.js and TypeScript on PostgreSQL, with Supabase and Stripe, ' +
+    'now used by 117 people. Gated every release behind a CI evaluation harness in GitHub Actions.';
+
+  const bullets = [
+    {
+      entry: 'p0',
+      text: 'Built the Resumi tailoring app in Next.js and TypeScript on PostgreSQL with Supabase and Stripe, used by 117 people',
+      context: '',
+      changed: true,
+      from: [],
+      evidence: [],
+      moved: false,
+      unsourced: true,
+    },
+  ];
+
+  // Without their profile it is deleted, which is the bug.
+  const blind = checkBullets(bullets, [], readInstruction("", {} as never), 'the previous version');
+  assert.equal(blind.length, 1);
+  assert.match(blind[0].reason, /not based on anything in the previous version/);
+  assert.equal(blind[0].revertTo, '', 'and deleting it is what empties the entry');
+
+  // With it, it stands.
+  const seeing = checkBullets(bullets, [], readInstruction("", {} as never), 'the previous version', '', '', profile);
+  assert.deepEqual(seeing, [], 'their own profile is the most authoritative source there is');
+});
+
+test('the profile does not launder a bullet it says nothing about', () => {
+  // The half that keeps the check worth having. A profile in the room must not
+  // turn a sentence that came from nowhere into an accepted one.
+  const profile = 'Built the Resumi tailoring app in Next.js and TypeScript on PostgreSQL.';
+  const invented = [
+    {
+      entry: 'p0',
+      text: 'Led a team of twelve through a SOC 2 audit and negotiated the vendor contracts',
+      context: '',
+      changed: true,
+      from: [],
+      evidence: [],
+      moved: false,
+      unsourced: true,
+    },
+  ];
+  const flags = checkBullets(invented, [], readInstruction("", {} as never), 'the previous version', '', '', profile);
+  assert.equal(flags.length, 1);
+  assert.match(flags[0].reason, /not based on anything/);
+});

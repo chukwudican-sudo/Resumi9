@@ -603,6 +603,28 @@ export function checkBullets(
    * bullet reverted their own sentences off their own resume.
    */
   record = '',
+  /**
+   * The person's own profile and answered facts — NOT this resume.
+   *
+   * An edit compares against the version on screen, which is right for a
+   * rewrite and wrong for an entry that was not on it. "Replace project A with
+   * project B" and "give B two bullets from my profile" both write bullets
+   * whose source is the person's profile, and the index an edit is built from
+   * holds only the page — so every one of them resolved to nothing, read as
+   * invented, and was deleted. One real log, end to end:
+   *
+   *     You asked: "Give the Resumi project 2 bullets from my profile: …"
+   *     Removed 2 bullets that were not based on anything in the previous version.
+   *     Resumi had nothing left under it afterwards, so it was taken off.
+   *
+   * They asked for bullets from their profile and were told their profile is
+   * not a source. It is the most authoritative source there is.
+   *
+   * Deliberately NOT the resume on screen, which `record` already carries for
+   * the echo check: that would let a bullet launder a fact in from another
+   * entry, which is what the `moved` test below exists to catch.
+   */
+  ownRecord = '',
 ): Flag[] {
   const flags: Flag[] = [];
 
@@ -626,7 +648,25 @@ export function checkBullets(
      * a project whose tech line says Python is reporting Python, not claiming
      * it, and "in Python" was being reverted off exactly that project.
      */
-    const evidence = [source, bullet.context, asked.words].filter((part) => part?.trim()).join(' \n ');
+    /*
+     * Their profile counts here too, for the same reason their instruction
+     * does: it is their own account of their own work.
+     *
+     * Without it the unsourced test passes and the NUMBER test fires instead
+     * — "claims 117, which is not in the previous version" about a figure
+     * sitting in their profile. Half a fix is no fix: the bullet is still
+     * reverted and the entry is still emptied.
+     *
+     * **What this costs, named.** `ownRecord` is the whole profile, not the
+     * profile entry this bullet sits on, so a figure belonging to one job can
+     * support a bullet on another. The id-based `moved` test below still
+     * catches a fact carried across by reference; a paraphrase it will not.
+     * Narrowing it needs the entry id mapped back to a profile entry, which
+     * `checkBullets` cannot see from here.
+     */
+    const evidence = [source, bullet.context, asked.words, ownRecord]
+      .filter((part) => part?.trim())
+      .join(' \n ');
     const fallback = bullet.evidence[0] ?? '';
 
     /*
@@ -640,10 +680,11 @@ export function checkBullets(
      * happens to it and what the person is told.
      */
     if (bullet.unsourced || !source.trim()) {
-      // Unless they told us. See toldByThePerson: the app asked for these
-      // facts, and deleting the answer to its own question is how an entry
-      // ended up on somebody's resume as a heading with nothing under it.
-      if (!toldByThePerson(bullet.text, asked.words)) {
+      // Unless they told us, or their own profile already says it. See
+      // toldByThePerson: the app asked for these facts, and deleting the
+      // answer to its own question is how an entry ended up on somebody's
+      // resume as a heading with nothing under it.
+      if (!toldByThePerson(bullet.text, asked.words) && !toldByThePerson(bullet.text, ownRecord)) {
         flags.push({ text: bullet.text, revertTo: '', reason: `is not based on anything in ${sourceLabel}` });
         continue;
       }

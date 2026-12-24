@@ -420,3 +420,107 @@ test('a removal that names no section still asks', () => {
   // Unchanged: nothing says where, and several entries could own it.
   assert.ok(asked('remove the second bullet').ask);
 });
+
+// ── a removal beside another request ───────────────────────────────────────
+//
+// Every instruction below is verbatim from a saved version where the removal
+// was undone and the person was told their own instruction had been reverted.
+// 62 of the 374 logs that quote an instruction carry this shape, and it is
+// the single biggest cause of a restored entry on this app.
+//
+// The cause was one line: the part-word test read the WHOLE sentence, so a
+// second request about bullets voided the removal in the first. The part-word
+// now has to be bound to the verb whose object it is.
+
+/** A profile whose Kudi Kitchen is TWO_SECTIONS a job and a project. */
+const TWO_SECTIONS: ResumeStructure = {
+  ...RESUME,
+  experience: [
+    { title: 'Founder', org: 'Kudi Kitchen', location: 'Oshawa, ON', dates: 'Mar 2025 – Present', bullets: ['sold things'] },
+    ...RESUME.experience,
+  ],
+  projects: [
+    { name: 'Kudi Kitchen', tech: 'Next.js', dates: 'Mar 2025', bullets: ['a storefront'] },
+    { name: 'Rate Limit Lab', tech: 'Python', dates: 'Jul 2026', bullets: ['two algorithms'] },
+    { name: 'MeetAlex Portfolio', tech: 'React', dates: 'Feb 2026', bullets: ['a portfolio'] },
+    { name: 'NeuralCore', tech: 'PyTorch', dates: 'Jan 2026', bullets: ['a model'] },
+    { name: 'FraudWatch', tech: 'Python', dates: 'Apr 2026', bullets: ['anomalies'] },
+    ...RESUME.projects,
+  ],
+};
+const onTwo = (words: string) => readInstruction(words, TWO_SECTIONS);
+
+test('a bullet request beside a removal does not void the removal', () => {
+  const it = onTwo(
+    'Still 2 pages. Drop the Kudi Kitchen project and the Rate Limit Lab project, ' +
+      'and cut FraudWatch to its first 2 bullets, so it fits on one page',
+  );
+  assert.equal(it.removes('projects', 'Kudi Kitchen'), true);
+  assert.equal(it.removes('projects', 'Rate Limit Lab'), true);
+  // The one the sentence asked to SHORTEN is not a removal.
+  assert.equal(it.removes('projects', 'FraudWatch'), false);
+  // And the job of the same name was never named.
+  assert.equal(it.removes('experience', 'Kudi Kitchen'), false);
+});
+
+test('a swap naming the incoming half’s bullets still licenses the outgoing half', () => {
+  const it = onTwo('Replace the MealApp project with the LedgerFlow project from my profile with its bullets.');
+  assert.equal(it.removes('projects', 'MealApp'), true);
+});
+
+test('a second sentence that adds bullets does not void the first sentence’s delete', () => {
+  const it = onTwo(
+    'Delete the FraudWatch project entirely. In its place add the Hangarwise project ' +
+      'with two bullets: its data-quality gate and its 640+ automated tests.',
+  );
+  assert.equal(it.removes('projects', 'FraudWatch'), true);
+});
+
+test('a name in two sections is resolved in a list, not abandoned', () => {
+  // Licensed the first two and gave up on the third, because this profile has
+  // a Kudi Kitchen job as well as a Kudi Kitchen project — so a sentence that
+  // says "projects" twice was called "not clear enough to act on".
+  const it = onTwo('Remove the Rate Limit Lab, MeetAlex Portfolio and Kudi Kitchen projects from Technical Projects so it fits on one page.');
+  assert.equal(it.removes('projects', 'Rate Limit Lab'), true);
+  assert.equal(it.removes('projects', 'MeetAlex Portfolio'), true);
+  assert.equal(it.removes('projects', 'Kudi Kitchen'), true);
+  assert.equal(it.removes('experience', 'Kudi Kitchen'), false, 'the job of the same name stays');
+  assert.equal(it.nearlyRemoves('Kudi Kitchen'), false, 'nothing left to ask about');
+});
+
+test('a list of three with the kind word trailing reaches all three', () => {
+  const it = onTwo('Make the resume fit on one page by dropping the MeetAlex Portfolio, NeuralCore and Kudi Kitchen projects');
+  assert.equal(it.removes('projects', 'MeetAlex Portfolio'), true);
+  assert.equal(it.removes('projects', 'NeuralCore'), true);
+  assert.equal(it.removes('projects', 'Kudi Kitchen'), true);
+});
+
+test('a kind noun between two names is still one list', () => {
+  const it = onTwo('Drop the Kudi Kitchen project and the Rate Limit Lab project');
+  assert.equal(it.removes('projects', 'Kudi Kitchen'), true);
+  assert.equal(it.removes('projects', 'Rate Limit Lab'), true);
+});
+
+// ── and the refusals, which are the half that matters ──────────────────────
+
+test('a part-word bound to the verb still blocks the removal', () => {
+  // Each of these names an entry AND a part of it. Granting any would delete
+  // an employer or a project the person asked to shorten. Two are wordings
+  // the app itself suggests on buttons under the box.
+  for (const [said, kind, name] of [
+    ['Remove the second bullet from Droady', 'experience', 'Droady'],
+    ['shorten the Aegon bullets', 'experience', 'Aegon'],
+    ["drop the MealApp bullet starting 'Cut transient-failure'", 'projects', 'MealApp'],
+    ['Remove the Aegon dates', 'experience', 'Aegon'],
+    ['Remove the title from the Aegon job', 'experience', 'Aegon'],
+    ['take out the metrics from the Droady bullets', 'experience', 'Droady'],
+  ] as const) {
+    assert.equal(onTwo(said).removes(kind, name), false, said);
+  }
+});
+
+test('a removal before an unrelated bullet request grants exactly one thing', () => {
+  const it = onTwo('Remove MealApp and tighten the Aegon bullets');
+  assert.equal(it.removes('projects', 'MealApp'), true);
+  assert.equal(it.removes('experience', 'Aegon'), false);
+});

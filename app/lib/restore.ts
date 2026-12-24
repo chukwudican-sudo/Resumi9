@@ -384,10 +384,30 @@ export function withRestored<T extends { experience?: unknown; projects?: unknow
      * out as well. Both were right on their own and the page had the project
      * under two headings.
      *
-     * The copy on the page wins. It is the one that has been through the
-     * tailoring, the honesty check and the guard, where this one is a splice
-     * of an older version.
+     * The copy on the page wins — but only for the fields it actually has.
+     *
+     * "The copy on the page wins" alone was wrong, and it is the whole of the
+     * empty-entry bug. The model is handed the removed entries by NAME AND
+     * DATES ONLY, deliberately, and told the app will splice the rest in; so
+     * when the person says "replace Rate Limit Lab with Resumi", the model
+     * writes out a Resumi entry with NO BULLETS and that is the copy this
+     * found already there. The real entry — eight bullets, sitting in the
+     * dropped list — was skipped as a duplicate, and the resume printed a
+     * heading over nothing. The guard then took the whole entry off for
+     * having nothing under it, so the person lost the project they had just
+     * asked for. 21 saved versions carry an entry with no bullets.
+     *
+     * So the page copy keeps what it has — its tailored wording, its order —
+     * and anything it is MISSING is taken from the copy the app kept. Nothing
+     * is overwritten and nothing is retyped: an empty field is not a decision
+     * the tailoring made.
      */
+    const empty = (value: unknown): boolean =>
+      value === undefined ||
+      value === null ||
+      (typeof value === 'string' && value.trim() === '') ||
+      (Array.isArray(value) && value.filter((v) => typeof v !== 'string' || v.trim() !== '').length === 0);
+
     const here = new Set(list.map((entry) => name(section, entry)).filter(Boolean));
 
     // Lowest index first, so each insertion leaves the later ones still
@@ -396,7 +416,21 @@ export function withRestored<T extends { experience?: unknown; projects?: unknow
     // more than a job nowhere.
     for (const entry of [...back].sort((a, b) => a.index - b.index)) {
       const key = name(section, entry.entry);
-      if (key && here.has(key)) continue;
+      if (key && here.has(key)) {
+        // Already on the page: fill in whatever that copy is missing.
+        const at = list.findIndex((e) => name(section, e) === key);
+        const page = (list[at] ?? {}) as Record<string, unknown>;
+        const kept = (entry.entry ?? {}) as Record<string, unknown>;
+        const merged: Record<string, unknown> = { ...page };
+        let changed = false;
+        for (const field of Object.keys(kept)) {
+          if (!empty(page[field]) || empty(kept[field])) continue;
+          merged[field] = kept[field];
+          changed = true;
+        }
+        if (changed) list[at] = merged;
+        continue;
+      }
       if (key) here.add(key);
       list.splice(Math.min(entry.index, list.length), 0, entry.entry);
     }

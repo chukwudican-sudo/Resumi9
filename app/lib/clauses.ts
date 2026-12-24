@@ -35,9 +35,24 @@
  * Only ever used to decide whether "and" joins two clauses or continues a
  * list, so the cost of a word missing from here is a split that does not
  * happen — the behaviour there has always been.
+ *
+ * A joiner may LEAD the verb, because the separator that got us here may
+ * already have eaten the space the other alternative needed. "drop the second
+ * bullet and use the space" split; "drop the second bullet, and use the
+ * space" did not — the comma's own separator consumed the space before
+ * "and", the remainder read as "and use …", and nothing here matched it. The
+ * same sentence, punctuated the way that makes the two requests clearer to a
+ * person, was the one that stayed glued together. That cost every removal in
+ * a sentence like "Drop the Kudi Kitchen project, and cut FraudWatch to two
+ * bullets" its licence: read whole, the sentence says "bullets", so the
+ * removal reader treated the drop as being about a part and the guard put
+ * Kudi Kitchen back. 62 saved versions carry that pattern.
+ *
+ * It is still only a joiner followed by a VERB that separates, so "keep
+ * Aegon and Droady" and "drop A, B and Kudi Kitchen" stay single lists.
  */
 const OPENS_A_CLAUSE =
-  /^(?:also\s+|then\s+|please\s+|now\s+)?(?:remove|removing|delete|deleting|drop|dropping|cut|cutting|keep|keeping|leave|leaving|add|adding|put|putting|bring|bringing|restore|restoring|include|including|show|showing|use|using|move|moving|swap|swapping|replace|replacing|make|making|shorten|shortening|lengthen|reword|rewording|rewrite|rewriting|change|changing|set|update|updating|mention|mentioning|take|taking|lead|start|end|list|listing|order|reorder|highlight|emphasi[sz]e|focus|trim|trimming|expand|tighten|fix|turn|swap)\b/i;
+  /^(?:(?:and|but|then|also|please|now)\s+)*(?:remove|removing|delete|deleting|drop|dropping|cut|cutting|keep|keeping|leave|leaving|add|adding|put|putting|bring|bringing|restore|restoring|include|including|show|showing|use|using|move|moving|swap|swapping|replace|replacing|make|making|shorten|shortening|lengthen|reword|rewording|rewrite|rewriting|change|changing|set|update|updating|mention|mentioning|take|taking|lead|start|end|list|listing|order|reorder|highlight|emphasi[sz]e|focus|trim|trimming|expand|tighten|fix|turn|swap)\b/i;
 
 /**
  * Where one clause MIGHT end. Whether it does is decided by what follows.

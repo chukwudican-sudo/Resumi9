@@ -69,10 +69,19 @@ const hasSecondLine = (structure: ResumeStructure): boolean =>
 /**
  * Three suggestions, each one the person could press as it stands.
  *
- * Deliberately NOT "make it fit one page": the guard restores every entry an
- * edit removes while bullet trims stick, so asking for one page returned a
- * resume that was still two pages and had lost its best bullets. Fitting to a
- * page is the app's job, not an instruction.
+ * Deliberately NOT "make it fit one page", and the reason has changed. It used
+ * to be that the sentence could not work: the guard restored every entry an
+ * edit removed while the bullet trims stuck, so asking for one page returned a
+ * resume that was still two pages and had lost its best bullets. That was
+ * right, and it was also half the story — `ruleCheck.ts` went on prefilling
+ * exactly that sentence into exactly this box from the failure notice, which
+ * is the bug this comment did not prevent.
+ *
+ * The app now carries it out itself, without a model call: see fitRequest.ts
+ * and the fit path in the instruct route. So the sentence works. It stays off
+ * this list because these are examples of what an EDIT is for, and fitting to
+ * a page is the app's job — offered from the rule that failed, where the
+ * person can see why it is being offered, rather than as a suggestion here.
  */
 export function editExamples(structure: ResumeStructure | null | undefined): string[] {
   const resume = structure ?? ({} as ResumeStructure);

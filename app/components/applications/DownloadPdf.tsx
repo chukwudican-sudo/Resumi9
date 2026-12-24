@@ -16,6 +16,34 @@ import type { WaitControl } from '../setup/waitControl';
  * whatever came back. What returns here is a finished PDF and a filename the
  * server chose, so the name is right without the client knowing the rule.
  */
+/**
+ * What the button says it is doing.
+ *
+ * Exported and pure because the bug was in this decision and nowhere else: it
+ * read `!ready` alone, so a prefetch that failed left "Preparing…" on the
+ * button for the rest of the session. Nothing retried and nothing said
+ * otherwise, and the only way to get a download was to reload the page.
+ */
+export function buttonLabel({
+  state,
+  applicationId,
+  polishFirst,
+  ready,
+  gaveUp,
+}: {
+  state: 'idle' | 'working' | 'error';
+  applicationId?: string;
+  polishFirst: boolean;
+  ready: boolean;
+  gaveUp: boolean;
+}): 'Building…' | 'Preparing…' | 'Download PDF' {
+  if (state === 'working') return 'Building…';
+  // Only while a prefetch is genuinely still in flight. Once it has given up,
+  // the plain label is the honest one — pressing it compiles and reports why.
+  if (applicationId && !polishFirst && !ready && !gaveUp) return 'Preparing…';
+  return 'Download PDF';
+}
+
 export default function DownloadPdf({
   applicationId,
   version,
@@ -78,6 +106,18 @@ export default function DownloadPdf({
    */
   const [ready, setReady] = useState<{ blob: Blob; filename: string } | null>(null);
   const building = useRef<Promise<{ blob: Blob; filename: string } | null> | null>(null);
+  /**
+   * Whether the prefetch has given up, so the button stops claiming to work.
+   *
+   * "Preparing…" is drawn from `!ready`, and nothing ever retried — so one
+   * failed prefetch left that word on the button for the rest of the session.
+   * A new version is the likeliest moment for it: the effect below clears
+   * `ready` the instant the version changes, and the compile it then asks for
+   * is the one most likely to be refused, because the service has just built
+   * the same resume for the preview beside it. The person saw "Preparing…"
+   * forever and reloaded the page to get a download.
+   */
+  const [gaveUp, setGaveUp] = useState(false);
 
   // The "Not ready to send" list had the same problem as the polish panel: a
   // popover with one small × and no other exit.
@@ -137,14 +177,43 @@ export default function DownloadPdf({
   useEffect(() => {
     if (!applicationId || polishFirst) return;
     setReady(null);
+    setGaveUp(false);
     building.current = null;
     let cancelled = false;
-    void fetchPdf().catch(() => {
-      // Quiet by design. The click reports it.
-      if (!cancelled) setReady(null);
-    });
+
+    /*
+     * Tried again, because the first attempt is the one most likely to fail.
+     *
+     * A compile can be refused for reasons that pass in seconds — the service
+     * busy, the burst limiter, a cold start — and the old code treated the
+     * first refusal as final. Three attempts over about ten seconds, then the
+     * button stops saying "Preparing…" and the click reports the real reason.
+     *
+     * Still quiet: a prefetch nobody asked for must never put a message on
+     * screen. `fetchPdf` clears its own memo on failure, so each attempt is a
+     * fresh request rather than a replay of the first one's rejection.
+     */
+    const waits = [1000, 3000, 6000];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const attempt = (n: number) => {
+      void fetchPdf().catch(() => {
+        if (cancelled) return;
+        setReady(null);
+        if (n >= waits.length) {
+          setGaveUp(true);
+          return;
+        }
+        timer = setTimeout(() => {
+          if (!cancelled) attempt(n + 1);
+        }, waits[n]);
+      });
+    };
+    attempt(0);
+
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
     };
   }, [applicationId, version, polishFirst, fetchPdf]);
 
@@ -298,11 +367,7 @@ export default function DownloadPdf({
           the plain label on a button that saves instantly; "Preparing…"
           only shows in the short window after a page load or an edit.
         */}
-        {state === 'working'
-          ? 'Building…'
-          : applicationId && !polishFirst && !ready
-            ? 'Preparing…'
-            : 'Download PDF'}
+        {buttonLabel({ state, applicationId, polishFirst, ready: Boolean(ready), gaveUp })}
       </button>
 
       {blocking.length ? (

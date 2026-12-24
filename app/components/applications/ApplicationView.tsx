@@ -72,6 +72,29 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
   const [creditKept, setCreditKept] = useState(false);
   const [tab, setTab] = useState<'review' | 'posting'>('review');
   const [instruction, setInstruction] = useState('');
+  /**
+   * Whether what is in the box was put there by the app, not typed.
+   *
+   * A failed instruction deliberately STAYS in the box so it can be reworded
+   * rather than retyped — that behaviour is right and is not what this is
+   * about. The app also writes into the box itself: "Ask it to fix this —
+   * free" prefills the one-page sentence, and the example chips fill it on a
+   * tap. When one of those failed, the text it left behind was indistinguishable
+   * from something the person had typed, so the next instruction was typed
+   * onto the end of it — "…1 page.In the LedgerFlow project…" — and both ran
+   * as one sentence.
+   *
+   * So: text the app wrote clears itself once it has been tried, whatever the
+   * outcome. Text a person wrote is theirs and stays. Editing a prefill makes
+   * it theirs.
+   */
+  const [prefilled, setPrefilled] = useState(false);
+
+  /** Puts a sentence in the box on the person's behalf. */
+  function prefill(text: string) {
+    setInstruction(text);
+    setPrefilled(true);
+  }
   const composer = useRef<HTMLTextAreaElement>(null);
   const [editing, setEditing] = useState(false);
   /**
@@ -112,6 +135,16 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
   async function applyInstruction(again?: { instruction: string; wholeResume: true }) {
     const typed = again ? again.instruction : instruction.trim();
     if (!typed || editing) return;
+    /*
+     * A sentence the APP wrote has had its turn, whatever happens next.
+     *
+     * Cleared here rather than on each exit, because every one of them —
+     * ok, not-ok, noChange, a thrown fetch — left it sitting there, and the
+     * one that matters most is the failure: the fix button's own sentence
+     * stayed in the box and the next instruction was typed onto the end of it.
+     */
+    const wasPrefilled = prefilled;
+    setPrefilled(false);
     setEditing(true);
     setError(null);
     setHeld(null);
@@ -132,6 +165,7 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
       const data = await response.json();
       if (!response.ok) {
         setError(data?.error?.message ?? 'Something went wrong. Please try again.');
+        if (wasPrefilled) setInstruction('');
         return;
       }
       setEditsLeft(typeof data?.editsLeft === 'number' ? data.editsLeft : null);
@@ -164,6 +198,8 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
         const why = Array.isArray(data.log) && data.log.length ? ` ${data.log.join(' ')}` : '';
         setError(`${data.message ?? 'Nothing changed.'}${why}`);
         setAsking(null);
+        // Their own wording stays so it can be reworded. The app's does not.
+        if (wasPrefilled) setInstruction('');
         return;
       }
 
@@ -181,6 +217,7 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
       startTransition(() => router.refresh());
     } catch {
       setError('Your internet connection dropped. Please check your connection.');
+      if (wasPrefilled) setInstruction('');
     } finally {
       setEditing(false);
     }
@@ -764,7 +801,7 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        setInstruction(r.fix!);
+                                        prefill(r.fix!);
                                         // The composer is in another column, so
                                         // it has to be brought to you. The
                                         // example chips beside it never needed
@@ -848,7 +885,11 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
                   <textarea
                     rows={2}
                     value={instruction}
-                    onChange={(e) => setInstruction(e.target.value)}
+                    onChange={(e) => {
+                      setInstruction(e.target.value);
+                      // Once they have touched it, it is their sentence.
+                      setPrefilled(false);
+                    }}
                     disabled={editing || busy}
                     placeholder={asking ? 'Your answer…' : editPlaceholder(resume.structure)}
                     className="[field-sizing:content] max-h-[10lh] w-full resize-none rounded border border-rule-field bg-ground-surface px-3 py-2.5 text-[13.5px] leading-relaxed outline-none transition placeholder:text-ink-ghost focus:border-accent disabled:opacity-60"
@@ -856,11 +897,12 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
                   <div className="flex flex-wrap gap-1.5">
                     {/*
                       "make it fit one page" was here and could not work: the
-                      guard restores every entry an edit removes, while the
-                      bullet trims stick, so asking for one page returned a
+                      guard restored every entry an edit removed, while the
+                      bullet trims stuck, so asking for one page returned a
                       resume that was still two pages and had lost its best
-                      bullets. Fitting to a page is the app's job, not an
-                      instruction — it comes back when the app measures pages.
+                      bullets. The app carries it out itself now — see
+                      fitRequest.ts — and it is offered from the page rule that
+                      failed, which is where somebody can see why.
                     */}
                     {/*
                       Written from this resume, not from the one the app was
@@ -874,7 +916,7 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
                       <button
                         key={example}
                         type="button"
-                        onClick={() => setInstruction(example)}
+                        onClick={() => prefill(example)}
                         disabled={editing || busy}
                         className="rounded-full border border-accent-line bg-ground-surface px-2.5 py-1 text-[11px] text-accent transition hover:border-accent disabled:opacity-50"
                       >

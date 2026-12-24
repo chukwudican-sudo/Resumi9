@@ -445,3 +445,61 @@ test('with no profile to compare against, the dropped list is trusted', () => {
   const kept = [project('Rate Limit Lab', 4), job('Droady', 1)];
   assert.equal(couldComeBack(kept, null, { experience: [], projects: [] } as never).length, 2);
 });
+
+// ── a name already on the page, with nothing under it ──────────────────────
+//
+// The empty-entry bug, and the reason "the copy on the page wins" was not
+// enough on its own. The model is handed the removed entries by name and dates
+// ONLY — deliberately, so it cannot retype a bullet — and told the app will
+// splice the rest in. So "replace Rate Limit Lab with Resumi" comes back with a
+// Resumi entry carrying no bullets, that copy was treated as the winner, and
+// the real entry was skipped as a duplicate. The resume printed a heading over
+// nothing; the guard then took the whole entry off for having nothing under
+// it. 21 saved versions carry an entry with no bullets.
+
+test('an empty copy on the page is filled from the entry the app kept', () => {
+  const page = {
+    experience: [],
+    projects: [{ name: 'Rate Limit Lab', tech: '', dates: '', bullets: [] }],
+  };
+  const out = withRestored(page, [project('Rate Limit Lab', 0)]);
+  assert.equal(out.projects.length, 1, 'still one entry, not two');
+  assert.deepEqual(out.projects[0].bullets, ['built a thing'], 'and it has its bullets');
+  assert.equal(out.projects[0].tech, 'TypeScript', 'and the fields it was missing');
+  assert.equal(out.projects[0].dates, '2025');
+});
+
+test('a copy that has been tailored keeps every word of its own', () => {
+  // The other half of the rule, and the one that must not regress: a page copy
+  // with bullets has been through the tailoring, the honesty check and the
+  // guard. The splice is an older version and must not overwrite it.
+  const page = {
+    experience: [],
+    projects: [{ name: 'Rate Limit Lab', tech: 'Python, pytest', dates: 'Jul 2026', bullets: ['a tailored line'] }],
+  };
+  const out = withRestored(page, [project('Rate Limit Lab', 0)]);
+  assert.equal(out.projects.length, 1);
+  assert.deepEqual(out.projects[0].bullets, ['a tailored line']);
+  assert.equal(out.projects[0].tech, 'Python, pytest');
+  assert.equal(out.projects[0].dates, 'Jul 2026');
+});
+
+test('a job on the page with no bullets is filled the same way', () => {
+  const page = {
+    experience: [{ title: '', org: 'Droady', location: '', dates: '', bullets: [] }],
+    projects: [],
+  };
+  const out = withRestored(page, [job('Droady', 0)]);
+  assert.equal(out.experience.length, 1);
+  assert.deepEqual(out.experience[0].bullets, ['did a thing']);
+  assert.equal(out.experience[0].title, 'Engineer');
+});
+
+test('a bullet list of empty strings counts as nothing under it', () => {
+  // A model that writes `bullets: ["", "  "]` has written a heading over
+  // nothing just as surely as one that writes `[]`.
+  const page = { experience: [], projects: [{ name: 'Rate Limit Lab', tech: 'x', dates: 'y', bullets: ['', '  '] }] };
+  const out = withRestored(page, [project('Rate Limit Lab', 0)]);
+  assert.deepEqual(out.projects[0].bullets, ['built a thing']);
+  assert.equal(out.projects[0].tech, 'x', 'a field it did have is still its own');
+});
