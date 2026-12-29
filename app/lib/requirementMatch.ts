@@ -189,6 +189,29 @@ export function waysOfWriting(requirement: string): string[] {
   // "REST APIs" asked for; "REST API" written. Not below four letters, where
   // stripping an s turns "aws" into something else, and never a double s.
   if (term.length >= 4 && term.endsWith('s') && !term.endsWith('ss')) ways.add(term.slice(0, -1));
+  /*
+   * A version on the end: "C++20" is C++, "Python 3" is Python.
+   *
+   * Nobody writes the version in a posting and plenty of people write it in a
+   * profile, so the most specific thing somebody can say about a skill made it
+   * invisible. Measured: a real AI Engineer posting asking for "c/c++", "llm"
+   * and "rag" matched NOTHING on a project whose tech line reads "C++20, CUDA,
+   * PyTorch, LangGraph, MCP, pgvector" — and `patternFor('c++')` matches
+   * "c/c++" perfectly well. The version was the whole difference.
+   *
+   * Only where the digits are clearly a version and not part of the name,
+   * which is the whole difficulty: S3, EC2, ES6, log4j and SHA256 are names
+   * that happen to end in a number, and stripping those turns "S3" into "s".
+   * So either a separator sits before the digits ("Python 3", "Java 17") or
+   * the name ends in punctuation that no identifier would ("C++20", ".NET 6").
+   * Everything else keeps its digits.
+   */
+  const versioned = /^(.*?)[\s-]*(\d+(?:\.\d+)*)$/.exec(term);
+  if (versioned) {
+    const base = versioned[1].trim();
+    const separated = /[\s-]/.test(term.slice(base.length, term.length - versioned[2].length));
+    if (base.length >= 2 && (separated || /[^a-z0-9]$/.test(base))) ways.add(base);
+  }
   return [...ways];
 }
 

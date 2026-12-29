@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import test from 'node:test';
-import { gapsAfterEdit, matchRequirements, narrowGaps, rescore } from './requirementMatch';
+import { gapsAfterEdit, matchRequirements, narrowGaps, patternFor, rescore, waysOfWriting } from './requirementMatch';
 import type { ResumeStructure } from './types';
 
 function resume(over: Partial<ResumeStructure> = {}): ResumeStructure {
@@ -238,4 +238,48 @@ test('gaps come back most asked for first', () => {
 test('an empty profile makes everything a gap, and nothing throws', () => {
   assert.deepEqual(narrowGaps([gap('aws', 3)], ''), [{ requirement: 'aws', demand: 3 }]);
   assert.deepEqual(narrowGaps([], 'Python'), []);
+});
+
+test('a version on the end does not hide a skill', () => {
+  /*
+   * Nobody writes the version in a posting and plenty of people write it in a
+   * profile, so the most specific thing somebody can say about a skill made it
+   * invisible. Measured: a real AI Engineer posting asking for "c/c++", "llm"
+   * and "rag" matched NOTHING on a project whose tech line reads "C++20, CUDA,
+   * PyTorch, LangGraph, MCP, pgvector" — and `patternFor('c++')` matches
+   * "c/c++" perfectly well. The version was the whole difference.
+   */
+  const posting = 'programming experience in python, java, javascript, node.js, go, c/c++, bash';
+  const asks = (term: string) => waysOfWriting(term).some((way) => patternFor(way).test(posting));
+  assert.ok(asks('C++20'), 'C++20 against a posting asking for c/c++');
+  assert.ok(asks('Python 3'), 'Python 3 against a posting asking for python');
+  assert.ok(asks('Java 17'), 'Java 17 against a posting asking for java');
+  assert.ok(asks('Go 1.22'), 'Go 1.22 against a posting asking for go');
+});
+
+test('a name that merely ends in a number keeps its number', () => {
+  /*
+   * The whole difficulty. S3, EC2, ES6, log4j and SHA256 are names that happen
+   * to end in digits, and stripping those turns "S3" into "s" — which then
+   * matches the letter s anywhere on a page. So either a separator sits before
+   * the digits ("Python 3") or the name ends in punctuation no identifier
+   * would ("C++20", ".NET 6"). Everything else is left alone.
+   */
+  for (const term of ['S3', 'EC2', 'ES6', 'SHA256', 'log4j', 'HTTP2', 'OAuth2']) {
+    assert.deepEqual(
+      waysOfWriting(term),
+      [term.toLowerCase()],
+      `${term} should not be split from its number`,
+    );
+  }
+});
+
+test('stripping a version never invents a one-letter term', () => {
+  // The failure mode worth naming: a bare letter matches almost any page.
+  for (const term of ['C 11', 'R 4', 'G 2']) {
+    assert.ok(
+      !waysOfWriting(term).some((way) => way.length === 1),
+      `${term} produced a single-letter way of writing it: ${JSON.stringify(waysOfWriting(term))}`,
+    );
+  }
 });

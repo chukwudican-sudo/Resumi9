@@ -1,5 +1,5 @@
 import { categoryTerms, namesEntry, splitTerms } from './names';
-import { missingPins, pinnedOverLine, type Pin } from './pins';
+import { missingPins, pinNames, pinnedOverLine, type Pin } from './pins';
 import type { CutTarget } from './provenance';
 import { patternFor, waysOfWriting } from './requirementMatch';
 import { limitPhrase } from './rules';
@@ -295,6 +295,16 @@ function usableCuts(
    * escalation there for why that is a last resort rather than a setting.
    */
   minBullets: number = MIN_BULLETS,
+  /**
+   * The fewest projects this pass may leave.
+   *
+   * `MIN_PROJECTS` ordinarily, and one when the page rule is otherwise out of
+   * reach — see the escalation in `fitToPages`. There is deliberately no knob
+   * for the JOB floor: a resume with one job was asked for once and the answer
+   * was *"just one experience is crazy, it makes me look like I don't have any
+   * experience in a workplace in life"*. That floor does not give.
+   */
+  minProjects: number = MIN_PROJECTS,
 ): { cuts: ResolvedCut[]; ranked: number } {
   // Working copies, so the simulation can spend bullets as it goes and know
   // what each entry has left by the time a later cut asks.
@@ -327,7 +337,7 @@ function usableCuts(
   // cutting, it never invents a second job for a person with one.
   const floor: Record<Section, number> = {
     experience: Math.min(MIN_JOBS, identity.experience.length),
-    projects: Math.min(MIN_PROJECTS, identity.projects.length),
+    projects: Math.min(minProjects, identity.projects.length),
   };
 
   const mayDrop = (section: Section, at: number): boolean => {
@@ -901,15 +911,78 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
    * long does not also arrive stripped to one line an entry for nothing.
    */
   let thinned = false;
-  if ((attempt === null || attempt.pages > opts.target) && opts.affords()) {
-    const deep = spendable(usableCuts(structure, opts.cuts, opts.posting ?? '', 1).cuts);
-    if (deep.length > cuts.length) {
-      const deeper = await takeAll(deep);
-      if (deeper && (attempt === null || deeper.pages < attempt.pages)) {
-        attempt = deeper;
-        thinned = true;
-      }
-    }
+  let projectFloorGave = false;
+  /*
+   * Two more rungs, in the order that costs the reader least — and the order
+   * matters more than either rung.
+   *
+   * The first build of this went straight from the floors to one bullet an
+   * entry, and measured on a real profile that is what it did: six and seven
+   * entries on a page, every one of them a heading and a single line. The
+   * page rule was met and the page was worth less for it.
+   *
+   * Compiled on the same profile, the two ways out of a floor that cannot
+   * reach one page:
+   *
+   *     3 jobs, 2 projects, 2 bullets each   10 bullets   2 pages
+   *     3 jobs, 2 projects, 1 bullet each     5 bullets   1 page
+   *     3 jobs, 1 project,  2 bullets each    8 bullets   1 page
+   *
+   * Both reach the page. One keeps eight bullets and every surviving entry
+   * readable; the other keeps five and leaves nothing on the page with any
+   * depth. `MIN_BULLETS` is two precisely because depth is what a reader
+   * learns from — so when something has to give, a whole entry goes before
+   * every remaining entry is stripped to a line. The same argument that sets
+   * the floor decides the order in which it breaks.
+   *
+   * Which project goes is the relevance call `dropOrder` already makes, so
+   * this spends the one the posting asks for least rather than the newest.
+   *
+   * The JOB floor is not on this ladder at any rung, and the third line above
+   * is why it does not need to be: one page was reachable with all three jobs.
+   */
+  for (const rung of [
+    // A whole project, and every entry left still readable.
+    { minBullets: MIN_BULLETS, minProjects: 1, thins: false },
+    /*
+     * Then depth, with the project floor back where it was.
+     *
+     * These are two separate floors and spending both at once spends more
+     * than the page needs. Measured on ten real postings: coupled, the fitter
+     * kept 65 bullets across them with 65 entries down to a line; with the
+     * project floor restored for this rung it keeps 85 with 61. The extra
+     * cuts were available, so the walk-back took them, and nothing was gained
+     * for it — the page was already reached.
+     */
+    { minBullets: 1, minProjects: MIN_PROJECTS, thins: true },
+    // And both, where neither alone will do.
+    { minBullets: 1, minProjects: 1, thins: true },
+  ]) {
+    if (attempt !== null && attempt.pages <= opts.target) break;
+    if (!opts.affords()) break;
+    const wider = spendable(
+      usableCuts(structure, opts.cuts, opts.posting ?? '', rung.minBullets, rung.minProjects).cuts,
+    );
+    if (wider.length <= (attempt?.cuts.length ?? 0)) continue;
+    const tried = await takeAll(wider);
+    if (!tried) continue;
+    /*
+     * A floor gives to MEET the rule, never merely to approach it.
+     *
+     * Cuts the app was already allowed to make are kept whenever they buy a
+     * page — a two-page resume beats a three-page one breaking the same rule,
+     * and that is what this whole change is for. A FLOOR is different: it is a
+     * judgement about what makes a page worth reading, and trading it for
+     * "still wrong, but shorter" takes the cost and leaves the rule broken
+     * anyway. On a resume five pages over, dropping to one project to reach
+     * four is the worst of both. So these rungs are adopted only where they
+     * land inside the rule.
+     */
+    if (tried.pages > opts.target) continue;
+    attempt = tried;
+    thinned = rung.thins;
+    projectFloorGave = rung.minProjects < MIN_PROJECTS;
+    break;
   }
 
   /*
@@ -1046,6 +1119,34 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
    * all — so keying the sentence on the list would have the app announcing a
    * cost it had not charged. Exactly the kind of claim this change is for.
    */
+  /*
+   * What a kept promise actually cost, said when it cost something.
+   *
+   * `pinsDecide` was only ever consulted on the way out of a FAILURE — the
+   * page rule missed, who is to blame. It needs asking here too, because the
+   * worst version of this is invisible: the rule is MET, so nothing warns, and
+   * the person is handed a one-page resume on which every entry has been cut
+   * to a single line.
+   *
+   * Measured on a real profile and posting. With two jobs pinned, one page is
+   * reachable only by stripping all seven surviving entries to one bullet.
+   * With the same two unpinned it fits on one page at full depth — ten
+   * bullets, nothing dropped, nothing thinned. The promise was kept and the
+   * whole page paid for it, and the only way to find that out was to delete a
+   * rule and tailor again to see what happened.
+   */
+  const floorGave = thinned || projectFloorGave;
+  const pinsCostIt = floorGave && best.pages <= opts.target ? await pinsDecide() : false;
+  const pinCost = pinsCostIt
+    ? [
+        `This is down to ${pagesWord(best.pages)}, but only by ${
+          thinned ? 'cutting every entry back to a single bullet' : 'leaving one project on the page'
+        }. That is what keeping ${pinNames(pinned)} costs here — without ${
+          pinned.length > 1 ? 'them' : 'it'
+        } it fits with everything on it. Both are yours to choose between.`,
+      ]
+    : [];
+
   const thinLog =
     thinned &&
     [...(best.structure.experience ?? []), ...(best.structure.projects ?? [])].some(
@@ -1060,7 +1161,7 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
     structure: best.structure,
     pages: best.pages,
     log: [...capLog, ...thinLog, ...describe(best.cuts, opts.target)],
-    warnings: short,
+    warnings: [...short, ...pinCost],
     // Read off the ORIGINAL structure, by the position each cut recorded, so
     // what is kept is the entry as the reader would have seen it.
     // Entries only. A skills line is not something anybody asks to have put

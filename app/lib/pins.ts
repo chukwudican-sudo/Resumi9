@@ -434,9 +434,22 @@ export function readPins(instruction: string, structure: ResumeStructure): Pin[]
 }
 
 /** Said when the page rule and what they asked to keep cannot both hold. */
+/**
+ * The pins, named as a person would list them.
+ *
+ * Shared by the two sentences that name them: the one shown when a promise
+ * could not be kept inside the page rule, and the one shown when it could —
+ * at a cost to everything else on the page.
+ */
+export function pinNames(pins: readonly Pin[]): string {
+  const names = pins.map((p) => p.label);
+  if (!names.length) return '';
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+}
+
 export function pinnedOverLine(blocking: readonly Pin[], pages: number, target: number): string {
   const names = blocking.map((p) => p.label);
-  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+  const list = pinNames(blocking);
   return (
     `You asked to keep ${list}. With ${names.length > 1 ? 'them' : 'it'} on the page this runs to ` +
     `${pages} page${pages === 1 ? '' : 's'} and your rules ask for ${target} — ` +

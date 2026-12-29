@@ -837,13 +837,23 @@ test('a page that cannot be reached is cut as far as it goes, not abandoned', as
 
   assert.equal(result.structure.experience.length, 2, 'nothing pinned was dropped');
   assert.equal(result.structure.projects.length, 2);
-  // Four pages down to two: trimming to the floor reaches three, and the
-  // relaxed bullet floor takes the last one. One page is still out of reach
-  // because no entry here is droppable at all.
-  assert.equal(result.pages, 2);
+  /*
+   * Four pages down to three, and no further.
+   *
+   * Trimming to the floors reaches three, and those cuts are kept because
+   * they bought a page. Going on to two would mean taking every entry down to
+   * a single bullet — and one page is out of reach either way, because no
+   * entry here is droppable at all. A floor gives to MEET the rule, not to
+   * approach it: spending the depth of every entry on a resume that is still
+   * over the limit takes the cost and leaves the rule broken anyway.
+   */
+  assert.equal(result.pages, 3);
   assert.ok(result.log.length > 0, 'and what came off is on the record');
-  assert.match(result.log.join(' '), /down to a single bullet/, 'including why entries are thin');
-  assert.match(result.warnings[0] ?? '', /came down from 4 pages to 2 pages/);
+  assert.doesNotMatch(result.log.join(' '), /single bullet/, 'nothing was stripped for a rule it cannot meet');
+  for (const entry of [...result.structure.experience, ...result.structure.projects]) {
+    assert.ok((entry.bullets ?? []).length >= 1, 'and no entry is empty');
+  }
+  assert.match(result.warnings[0] ?? '', /came down from 4 pages to 3 pages/);
   assert.doesNotMatch(
     result.warnings[0] ?? '',
     /You asked to keep/,
@@ -1413,4 +1423,176 @@ test('a two-word heading is not worth more than a tool the employer named', asyn
 
   const kept = (result.structure.skills ?? []).map((g) => g.category);
   assert.ok(kept.includes('Languages'), `dropped the line naming the one tool they asked for: ${kept.join(', ')}`);
+});
+
+test('a whole project goes before every entry is stripped to one line', async () => {
+  /*
+   * The order the floors break in, which matters more than either floor.
+   *
+   * Compiled on a real profile, the two ways out of a floor that cannot reach
+   * one page:
+   *
+   *     3 jobs, 2 projects, 2 bullets each   10 bullets   2 pages
+   *     3 jobs, 2 projects, 1 bullet each     5 bullets   1 page
+   *     3 jobs, 1 project,  2 bullets each    8 bullets   1 page
+   *
+   * Both reach the page. One keeps eight bullets and leaves every surviving
+   * entry readable; the other keeps five and leaves nothing on the page with
+   * any depth. `MIN_BULLETS` is two because depth is what a reader learns
+   * from, so the same argument decides the order in which it breaks: a whole
+   * entry before the depth of all of them.
+   *
+   * Here 23 lines is two pages and 19 is one, so dropping the project is
+   * enough and nothing should be thinned.
+   */
+  const result = await fitToPages(AT_THE_FLOOR, {
+    target: 1,
+    targetIsTheirs: true,
+    cuts: [],
+    posting: 'Rust, Go, React, PostgreSQL, AWS.',
+    measure: andSkills(19),
+    affords: always,
+  });
+
+  assert.equal(result.pages, 1, 'the page rule is met');
+  assert.equal(result.structure.projects.length, 1, 'one project went');
+  assert.equal(result.structure.experience.length, 3, 'and no job did');
+  for (const entry of [...result.structure.experience, ...result.structure.projects]) {
+    assert.equal((entry.bullets ?? []).length, 2, 'every entry left is still readable');
+  }
+  assert.doesNotMatch(result.log.join(' '), /single bullet/);
+  assert.match(result.log.join(' '), /Dropped 1 project/);
+});
+
+test('and the bullet floor still gives when dropping one is not enough', async () => {
+  // 19 lines is still two pages here; only 18 — one bullet an entry — is one.
+  const result = await fitToPages(AT_THE_FLOOR, {
+    target: 1,
+    targetIsTheirs: true,
+    cuts: [],
+    posting: 'Rust, Go, React, PostgreSQL, AWS.',
+    measure: andSkills(18),
+    affords: always,
+  });
+
+  assert.equal(result.pages, 1, 'the page rule is still met');
+  assert.match(result.log.join(' '), /single bullet/, 'and the thinning is said out loud');
+});
+
+test('the project floor holds when the page can be reached without it', async () => {
+  const result = await fitToPages(AT_THE_FLOOR, {
+    target: 1,
+    cuts: [],
+    posting: 'Rust, Go, React, PostgreSQL, AWS.',
+    measure: andSkills(23),
+    affords: always,
+  });
+
+  assert.equal(result.pages, 1);
+  assert.equal(result.structure.projects.length, 2, 'two projects, as the floor asks');
+  assert.equal(result.structure.experience.length, 3);
+});
+
+test('the job floor is on no rung of the ladder', async () => {
+  /*
+   * Deliberately not a knob, and the measurement above is why it does not
+   * need to be: one page was reachable with all three jobs. Asked for once,
+   * the answer was *"just one experience is crazy, it makes me look like I
+   * don't have any experience in a workplace in life"* — so however far the
+   * page rule is out of reach, three jobs stay where there are three to keep.
+   */
+  const result = await fitToPages(AT_THE_FLOOR, {
+    target: 1,
+    cuts: [],
+    posting: 'Rust, Go, React, PostgreSQL, AWS.',
+    // No page is reachable at all, so every rung is tried and refused.
+    measure: andSkills(4),
+    affords: always,
+  });
+
+  assert.equal(result.structure.experience.length, 3, 'all three jobs stay');
+});
+
+test('a promise kept at the cost of the whole page says so', async () => {
+  /*
+   * The worst version of this is the one that warns about nothing.
+   *
+   * `pinsDecide` was only consulted on the way out of a failure — the rule was
+   * missed, who is to blame. But the rule can be MET and still have cost
+   * everything: measured on a real profile and posting, two pinned jobs make
+   * one page reachable only by stripping all seven surviving entries to a
+   * single bullet, where the same resume with those two unpinned fits on one
+   * page at full depth with nothing dropped and nothing thinned. Nothing
+   * warned, because the rule was met — so the only way to learn it was to
+   * delete a rule and tailor again to see what changed.
+   */
+  /*
+   * Four jobs, so the floor of three leaves exactly one droppable — and the
+   * pin is on it. With two jobs, as RESUME has, the floor protects Droady by
+   * itself, the pin blocks no cut at all, and the app is right to say nothing.
+   */
+  const fourJobs: ResumeStructure = {
+    ...RESUME,
+    /*
+     * Droady is the OLDEST, which is the one the fallback takes first — so the
+     * pin genuinely blocks a cut the app wanted to make. Pinned anywhere else
+     * it blocks nothing (the app would have dropped a different job), the
+     * promise costs the page nothing, and the app is right to say nothing.
+     */
+    experience: [
+      { title: 'Engineer', org: 'Northwind', location: 'Oshawa, ON', dates: '2026', bullets: ['n one', 'n two', 'n three'] },
+      { title: 'Analyst', org: 'Grand River', location: 'Oshawa, ON', dates: '2025', bullets: ['g one', 'g two', 'g three'] },
+      { title: 'Developer', org: 'Kudi Kitchen', location: 'Oshawa, ON', dates: '2024', bullets: ['k one', 'k two', 'k three'] },
+      { title: 'Server', org: 'Droady', location: 'Oshawa, ON', dates: '2023', bullets: ['d one', 'd two', 'd three'] },
+    ],
+    projects: [
+      { name: 'FraudWatch', tech: 'Java', dates: '2026', bullets: ['p one', 'p two', 'p three'] },
+      { name: 'MealApp', tech: 'React', dates: '2025', bullets: ['m one', 'm two', 'm three'] },
+    ],
+    skills: [
+      { category: 'Languages', items: 'Java, TypeScript' },
+      { category: 'Frontend', items: 'React, Figma' },
+      { category: 'Data', items: 'PostgreSQL' },
+      { category: 'Office', items: 'Excel' },
+      { category: 'Tools', items: 'Git' },
+    ],
+  };
+
+  const onlyWithout = async (s: ResumeStructure) => {
+    const bullets = bulletsOf(s).length;
+    // Without the pinned job it fits at full depth; with it, only once thinned.
+    if (!s.experience.some((e) => e.org === 'Droady')) return 1;
+    return bullets <= 6 ? 1 : 2;
+  };
+
+  const result = await fitToPages(fourJobs, {
+    target: 1,
+    targetIsTheirs: true,
+    cuts: [],
+    pinned: [{ place: 'experience', text: 'Droady', label: 'Droady' }],
+    measure: onlyWithout,
+    affords: always,
+  });
+
+  assert.equal(result.pages, 1, 'the rule is met');
+  assert.ok(
+    result.structure.experience.some((e) => e.org === 'Droady'),
+    'and the promise is kept',
+  );
+  assert.match(result.warnings.join(' '), /what keeping Droady costs/);
+  assert.match(result.warnings.join(' '), /fits with everything on it/);
+});
+
+test('a pin that costs the page nothing is still not mentioned', async () => {
+  // The same sentence is worthless if it fires on every pinned resume. It is
+  // measured: removing the pins has to actually change the outcome.
+  const result = await fitToPages(RESUME, {
+    target: 1,
+    cuts: [],
+    pinned: [{ place: 'experience', text: 'Droady', label: 'Droady' }],
+    measure: async () => 1,
+    affords: always,
+  });
+
+  assert.deepEqual(result.warnings, []);
 });
