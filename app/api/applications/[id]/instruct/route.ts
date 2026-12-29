@@ -8,7 +8,7 @@ import { aboutWhatSurvived, asLines, entryNames, withRulesQuoted, withoutOrderTa
 import { tidyQuestion } from '../../../../lib/question';
 import { gapsAfterEdit, rescore } from '../../../../lib/requirementMatch';
 import { moveLine, readMove } from '../../../../lib/sectionMove';
-import { couldComeBack, readRestore, restoreLine, withRestored, type Restore } from '../../../../lib/restore';
+import { couldComeBack, readRestore, restoreLine, skillsNotOnThePage, withRestored, type Restore } from '../../../../lib/restore';
 import { MAX_SKILL_LINES, cappedSkills, droppedKey, fitToPages, type DroppedEntry } from '../../../../lib/fit';
 import { fitLine, readFit } from '../../../../lib/fitRequest';
 import { filledLine, withProfileBullets } from '../../../../lib/bulletFloor';
@@ -493,6 +493,16 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     .map((d) => (d?.name ? `${d.name}${(d.entry as { dates?: string })?.dates ? ` (${(d.entry as { dates?: string }).dates})` : ''}` : ''))
     .filter(Boolean);
 
+  /*
+   * The skills groups this resume does not show, with their contents.
+   *
+   * Without this the model is handed the tailored page and nothing else, so a
+   * group the cap or the fitter spent is simply not in the conversation. Asked
+   * to use one, it said what it could honestly see: "I don't see a Testing & QA
+   * skills category in your profile" — about a group with twelve terms in it.
+   */
+  const unusedSkills = skillsNotOnThePage(profileStructure, structure);
+
   const said = [
     `The person has asked for one change: "${instruction}"`,
     /*
@@ -522,6 +532,19 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
        * it CAN arrive without being invented.
        */
       ? `Not on this resume, and available: ${removed.join(', ')}. Either the app removed it to reach the page limit in their rules, or it is in their profile and this resume does not use it — either way they did not remove it. If they ask why something is missing, say so plainly and name it. If they ask for any of it back, or to swap one in for something else, the APP splices it in from what it kept: do the REST of the instruction, say in your log that the entry is being put back, and never write the entry yourself. Do not ask them for its bullets, tech or dates — you do not need them and the app already has them.`
+      : '',
+    /*
+     * The skills groups that are theirs and are not on this page.
+     *
+     * Written out with their items, because a heading alone leaves the model
+     * inventing the contents or asking for them — and asking is exactly what
+     * it did. These are the person's own words from their own profile, so
+     * using one is not an invention; refusing to see one is the bug.
+     */
+    unusedSkills.length
+      ? `Skills groups in their profile that this resume does not show: ${unusedSkills
+          .map((g) => `"${g.category}" (${g.items})`)
+          .join('; ')}. These ARE theirs — the app took them off to reach the page limit, or the tailor did not use them. If the instruction names one, use it: these are their own words and nothing in them is invented. Never tell them a group is not in their profile when it is on this list. Some of their terms may already be on the page under a different heading, so put each term in one place only — never list the same skill twice.`
       : '',
   ]
     .filter(Boolean)
@@ -883,7 +906,28 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
      * the person asked to keep.
      */
     const refitted = refit?.structure ?? edited;
-    const capped = refit ? null : cappedSkills(refitted, postingText, pins);
+    /*
+     * A group this edit just added is not the cap's to spend.
+     *
+     * The cap keeps Technical Skills to five lines and chooses by relevance,
+     * which is right on a tailor and wrong in the same breath as an addition:
+     * somebody who asks for their Testing & QA line gets it added by the model
+     * and taken straight back off by the cap, on any posting where it does not
+     * rank. The app would be undoing the instruction it had just carried out,
+     * and reporting both.
+     *
+     * Treated as a pin for this request only — nothing is stored, so the next
+     * tailor ranks it like any other line. What the person asked for wins over
+     * the app's own tidiness, which is the order every pin already uses.
+     */
+    const before = new Set(
+      (structure.skills ?? []).map((g) => String(g?.category ?? '').trim().toLowerCase()).filter(Boolean),
+    );
+    const justAdded = (refitted.skills ?? [])
+      .map((g) => String(g?.category ?? '').trim())
+      .filter((category) => category && !before.has(category.toLowerCase()))
+      .map((category) => ({ place: 'skills' as const, text: category, label: category }));
+    const capped = refit ? null : cappedSkills(refitted, postingText, [...pins, ...justAdded]);
     const fitted = capped?.structure ?? refitted;
     const pages = refit ? refit.pages : affords(deadline, COMPILE_ESTIMATE_MS) ? await measure(edited) : null;
     /*

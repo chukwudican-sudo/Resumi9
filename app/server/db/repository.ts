@@ -6,6 +6,8 @@ import type { Fault, Stage } from '../../lib/failures';
 import { splitEmployment } from '../../lib/employment';
 import { entriesFromStructure, factsFromStructure, sectionsFromStructure } from '../../lib/importRows';
 import { contentOf, sectionFromRow, shapeOf } from '../../lib/sections';
+import { narrowGaps } from '../../lib/requirementMatch';
+import { textOf } from '../../lib/ruleCheck';
 import type { ResumeSection } from '../../lib/types';
 import {
   applications,
@@ -2093,16 +2095,37 @@ export async function getSkillGaps(userId: string, minDemand = 2): Promise<Skill
   const rows = Array.from(demand as Iterable<{ requirement: string; demand: number }>);
   if (rows.length === 0) return [];
 
-  // Compare against what the person has actually said, not against the composed
-  // resume — tailoring may have dropped a skill from one resume that the person
-  // genuinely has, and telling them it is missing would be wrong.
+  /*
+   * Everything the person has said about themselves — not one table of it.
+   *
+   * This read `facts` alone, which is the answers to follow-up questions and
+   * nothing else. Their PROFILE — the skills section included — was never
+   * consulted, so the page listed "software testing" as a gap over a profile
+   * carrying a whole Testing & QA group, and did it across three hundred
+   * postings at once. The comment above is still right about which resume not
+   * to use: a TAILORED resume may have dropped a skill the person genuinely
+   * has. The profile is the opposite of that — it is the thing they typed.
+   */
+  const [profile] = await db
+    .select({ structure: profiles.resumeStructure })
+    .from(profiles)
+    .where(eq(profiles.userId, userId));
   const known = await db
     .select({ text: facts.text })
     .from(facts)
     .where(and(eq(facts.userId, userId), eq(facts.status, 'active')));
 
-  const haystack = known.map((f) => f.text.toLowerCase()).join(' \n ');
-  return rows.filter((r) => !haystack.includes(r.requirement));
+  const haystack = [
+    ...known.map((f) => f.text),
+    ...(profile?.structure ? textOf(profile.structure as ResumeStructure).map((t) => t.text) : []),
+  ].join(' \n ');
+
+  /*
+   * Filtered and merged the way every other screen in the app matches. See
+   * narrowGaps — the two screens disagreeing about whether a skill is missing
+   * is its own bug, so they share one implementation.
+   */
+  return narrowGaps(rows, haystack);
 }
 
 // ── Deletion ───────────────────────────────────────────────────────────────
@@ -2396,6 +2419,47 @@ export async function latestAttemptFor(
     limit 1
   `) as unknown as [{ id: number } | undefined];
   return row ? Number(row.id) : null;
+}
+
+/**
+ * Whether a call of this kind is still running for this application.
+ *
+ * A tailor spends its credit before it generates, which is the right order —
+ * the other one lets two tabs both produce a resume on the last credit — and
+ * there was nothing stopping the same tab spending twice. Measured in
+ * production: sixty-seven tailors, average fifty-one seconds, longest
+ * seventy-two, and NONE unfinished. Meanwhile the wait ladder in the browser
+ * runs out of things to say at twenty-eight seconds, so for the second half
+ * of every tailor the page sits on "Saving this version" with no way to tell
+ * a slow request from a dead one. People reload, see no version yet, and
+ * press the button again: one application in this period was tailored twice
+ * seventy-seven seconds apart and both versions saved. The second credit
+ * bought a duplicate.
+ *
+ * An attempt row opens before the spend and closes however the request ends,
+ * so an open row with no `finishedAt` IS the in-flight marker; this just asks
+ * the question. Bounded by a window rather than trusting the row, because a
+ * request the platform kills never closes its row and must not block the
+ * application forever — past the longest a request may live, an open row is
+ * evidence of a death, not of work in progress.
+ */
+export async function attemptInFlight(
+  userId: string,
+  kind: string,
+  applicationId: string | null,
+  withinSeconds: number,
+  on: Executor = db,
+): Promise<boolean> {
+  const [row] = (await on.execute(sql`
+    select count(*)::int as open
+    from failures
+    where user_id = ${userId}
+      and kind = ${kind}
+      and application_id is not distinct from ${applicationId}
+      and finished_at is null
+      and created_at >= now() - make_interval(secs => ${withinSeconds})
+  `)) as unknown as [{ open: number } | undefined];
+  return Number(row?.open ?? 0) > 0;
 }
 
 export interface FeedbackRow {

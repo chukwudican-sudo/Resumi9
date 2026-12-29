@@ -13,8 +13,20 @@ export interface Step {
   ms: number;
 }
 
-/** How long before the wait admits it is taking longer than it should. */
-const REASSURE_AFTER = 25_000;
+/**
+ * How long before the wait admits it is taking longer than it should.
+ *
+ * Derived from the ladder rather than fixed, because a fixed number is only
+ * right for one operation. At a flat 25 seconds it fired halfway through every
+ * tailor — those average fifty-one seconds — so the line that exists to say
+ * "this is unusual" was shown on most of the normal ones, which is how it
+ * stops meaning anything. Now it fires once the clock has run out of steps:
+ * the operation really has outlasted what the app expected of it.
+ *
+ * The floor is for the short ladders, where exhausting six seconds of steps is
+ * not yet news.
+ */
+const reassureAfter = (steps: Step[]) => Math.max(20_000, steps.reduce((n, s) => n + s.ms, 0));
 /** How long everything sits ticked before the caller is told to put it away. */
 const SETTLE = 700;
 
@@ -55,7 +67,7 @@ export default function Stages({
   percent?: number;
   /** "Usually about thirty seconds." Sets the expectation, once. */
   estimate?: string;
-  /** Shown after 25 seconds, if it gets that far. */
+  /** Shown once the clock has run out of steps, if it gets that far. */
   reassure?: string;
   /** Called once everything has been ticked for a beat. Put the wait away. */
   onSettled?: () => void;
@@ -73,9 +85,9 @@ export default function Stages({
 
   useEffect(() => {
     if (!reassure) return;
-    const t = setTimeout(() => setLate(true), REASSURE_AFTER);
+    const t = setTimeout(() => setLate(true), reassureAfter(steps));
     return () => clearTimeout(t);
-  }, [reassure]);
+  }, [reassure, steps]);
 
   // Done means done: every step ticks, wherever the clock had got to. Work that
   // finishes faster than predicted should look finished, not keep pretending.

@@ -215,7 +215,9 @@ test('cuts that never reach the target are all put back, and said so', async () 
   assert.deepEqual(bulletsOf(result.structure), bulletsOf(RESUME));
   assert.deepEqual(result.log, []);
   assert.match(result.warnings[0], /will not fit/);
-  assert.match(result.warnings[0], /Two pages, or take something off yourself/);
+  // The length it would take, from the measurement, rather than a hardcoded
+  // "Two pages" that was only ever right for a one-page rule.
+  assert.match(result.warnings[0], /Allow 2 pages, or take something off yourself/);
 
   /*
    * And the limit is attributed to whoever set it.
@@ -803,9 +805,22 @@ test('a pinned bullet is not trimmed', async () => {
   assert.ok(bulletsOf(result.structure).includes('job four'), 'the pinned sentence is still on the page');
 });
 
-test('when the pin cannot fit, the page rule gives and says so', async () => {
-  // Every job pinned, so nothing an entry cut could reach is available, and
-  // the meter is set so that trimming and skills together are not enough.
+test('a page that cannot be reached is cut as far as it goes, not abandoned', async () => {
+  /*
+   * Everything pinned and the meter set so trimming and skills together are
+   * not enough — and the pins turn out not to be the reason.
+   *
+   * This test used to assert the opposite of both halves: that nothing was
+   * cut, and that the warning named the pins. Both were wrong, and together
+   * they are the bug six real three-page resumes shipped with.
+   *
+   * Nothing is droppable here because this profile HAS two jobs and two
+   * projects and the floors are two of each — the pins block nothing, and
+   * removing them changes no page count. So the warning may not blame them.
+   * And the trims that are available take it from four pages to three, so
+   * they are worth taking: the person is handed the shortest resume the app
+   * could reach, not the longest.
+   */
   const result = await fitToPages(PINNED, {
     target: 1,
     cuts: [],
@@ -822,9 +837,18 @@ test('when the pin cannot fit, the page rule gives and says so', async () => {
 
   assert.equal(result.structure.experience.length, 2, 'nothing pinned was dropped');
   assert.equal(result.structure.projects.length, 2);
-  assert.equal(result.log.length, 0, 'and nothing claims to have been cut');
-  assert.match(result.warnings[0] ?? '', /You asked to keep/);
-  assert.match(result.warnings[0] ?? '', /the page rule is the one that gives/);
+  // Four pages down to two: trimming to the floor reaches three, and the
+  // relaxed bullet floor takes the last one. One page is still out of reach
+  // because no entry here is droppable at all.
+  assert.equal(result.pages, 2);
+  assert.ok(result.log.length > 0, 'and what came off is on the record');
+  assert.match(result.log.join(' '), /down to a single bullet/, 'including why entries are thin');
+  assert.match(result.warnings[0] ?? '', /came down from 4 pages to 2 pages/);
+  assert.doesNotMatch(
+    result.warnings[0] ?? '',
+    /You asked to keep/,
+    'the pins blocked no cut here, so they may not be blamed for the page',
+  );
 });
 
 test('a pin for something already gone is ignored', async () => {
@@ -895,7 +919,15 @@ test('a pinned entry is never dropped', async () => {
     PINNED.projects.map((p) => p.name),
     'and every pinned project',
   );
-  assert.match(result.warnings[0] ?? '', /You asked to keep/);
+  /*
+   * And the reason given is the true one. Every entry is pinned, but every
+   * entry is also under its floor — two jobs against a floor of two, two
+   * projects against a floor of two — so not one cut was blocked by a pin.
+   * Blaming the pins here sends somebody off to unpin a job that was never
+   * the problem.
+   */
+  assert.doesNotMatch(result.warnings[0] ?? '', /You asked to keep/);
+  assert.match(result.warnings[0] ?? '', /shortest it reaches/);
 });
 
 test('a pinned entry is never dropped, whatever the model ranked first', async () => {
@@ -1083,4 +1115,302 @@ test('a project duplicating a job gives before an unrelated project', async () =
     result.structure.experience.some((e) => e.org === 'Kudi Kitchen'),
     'and the job itself is untouched — the venture is still on the page',
   );
+});
+
+/*
+ * ---------------------------------------------------------------------------
+ * Reaching the page rule, and what to save when it cannot be reached.
+ *
+ * Six real tailors saved THREE-page resumes against a one-page rule in three
+ * weeks, every one of them carrying a warning that blamed two pinned jobs.
+ * Replayed through the real fitter and the real compiler, with no budget
+ * pressure and no failed compiles, the production warning reproduced word for
+ * word — and so did the thing it was hiding: the fitter had a two-page version
+ * in its hand and saved the three-page original instead, because two was not
+ * one. Removing the pins changed nothing, so the sentence was also false.
+ *
+ * These are that case, as small as it will go.
+ * ---------------------------------------------------------------------------
+ */
+
+/** Three pages untouched, two once anything at all comes off, and never one. */
+const threeThenTwo = (original: ResumeStructure) => async (s: ResumeStructure) =>
+  bulletsOf(s).length === bulletsOf(original).length &&
+  (s.skills ?? []).length === (original.skills ?? []).length &&
+  s.experience.length === original.experience.length &&
+  s.projects.length === original.projects.length
+    ? 3
+    : 2;
+
+test('a shorter resume beats a longer one that breaks the same rule', async () => {
+  const result = await fitToPages(RESUME, {
+    target: 1,
+    targetIsTheirs: true,
+    cuts: [cut('job four'), cut('kudi four'), cut('project four')],
+    measure: threeThenTwo(RESUME),
+    affords: always,
+  });
+
+  assert.equal(result.pages, 2, 'the two-page version is what saves, not the three-page original');
+  assert.ok(
+    bulletsOf(result.structure).length < bulletsOf(RESUME).length,
+    'and it is genuinely shorter than what came in',
+  );
+  assert.ok(result.log.length > 0, 'with what came off on the record');
+  assert.match(result.warnings[0] ?? '', /came down from 3 pages to 2 pages/);
+  assert.match(result.warnings[0] ?? '', /your rules ask for one page/);
+});
+
+test('cuts that buy no page at all are still put back', async () => {
+  /*
+   * The other half of the same rule, and the reason it is "a page" rather
+   * than "the target". A resume that gave up ten sentences and is still the
+   * same length is strictly worse than the one it started as — the person
+   * paid and got nothing. That case is unchanged.
+   */
+  const result = await fitToPages(RESUME, {
+    target: 1,
+    cuts: [cut('job four'), cut('kudi four')],
+    measure: async () => 2,
+    affords: always,
+  });
+
+  assert.equal(result.pages, 2);
+  assert.deepEqual(bulletsOf(result.structure), bulletsOf(RESUME), 'nothing was spent for nothing');
+  assert.deepEqual(result.log, []);
+});
+
+/**
+ * The floors, at exactly the shape production reached them in.
+ *
+ * Three jobs, two projects, two bullets apiece, five skills lines: the app's
+ * own floors with nothing left that the cutter is allowed to take. Measured
+ * with tectonic on a real profile, that shape is TWO pages, and the same
+ * shape at one bullet an entry is ONE. So a one-page rule was reachable the
+ * whole time and the fitter reported it as impossible.
+ */
+const AT_THE_FLOOR: ResumeStructure = {
+  name: 'Priya Raman',
+  contact: { email: 'p@example.com' },
+  education: [{ school: 'A university', location: 'Toronto, ON', degree: 'BASc', dates: '2023 – 2028', bullets: ['Coursework'] }],
+  experience: [
+    { title: 'Engineer', org: 'One', location: 'Toronto, ON', dates: '2026', bullets: ['one a', 'one b'] },
+    { title: 'Assistant', org: 'Two', location: 'Toronto, ON', dates: '2025', bullets: ['two a', 'two b'] },
+    { title: 'Developer', org: 'Three', location: 'Toronto, ON', dates: '2024', bullets: ['three a', 'three b'] },
+  ],
+  projects: [
+    { name: 'Alpha', tech: 'Rust', dates: '2026', bullets: ['alpha a', 'alpha b'] },
+    { name: 'Beta', tech: 'Go', dates: '2025', bullets: ['beta a', 'beta b'] },
+  ],
+  skills: [
+    { category: 'Languages', items: 'Rust, Go' },
+    { category: 'Web', items: 'React, Next.js' },
+    { category: 'Data', items: 'PostgreSQL, Redis' },
+    { category: 'Cloud', items: 'AWS, Docker' },
+    { category: 'Tools', items: 'Git, Make' },
+  ],
+};
+
+test('one page is reached by thinning entries rather than reported impossible', async () => {
+  /*
+   * Eighteen lines to a page: at the floor this is 25 and runs to two, and
+   * there is nothing left to drop — three jobs against a floor of three, two
+   * projects against a floor of two, and no entry above two bullets. The only
+   * way to one page is through the bullet floor.
+   */
+  const result = await fitToPages(AT_THE_FLOOR, {
+    target: 1,
+    targetIsTheirs: true,
+    cuts: [],
+    posting: 'Rust, Go, React, PostgreSQL, AWS.',
+    measure: andSkills(18),
+    affords: always,
+  });
+
+  assert.equal(result.pages, 1, 'the page rule is met');
+  assert.deepEqual(result.warnings, [], 'so there is nothing to warn about');
+  assert.deepEqual(
+    result.structure.experience.map((e) => e.org),
+    ['One', 'Two', 'Three'],
+    'and no job was dropped to get there',
+  );
+  assert.deepEqual(result.structure.projects.map((p) => p.name), ['Alpha', 'Beta']);
+  for (const entry of [...result.structure.experience, ...result.structure.projects]) {
+    assert.ok((entry.bullets ?? []).length > 0, `${JSON.stringify(entry)} kept no bullets`);
+  }
+  assert.match(result.log.join(' '), /down to a single bullet/, 'and the thinning is said out loud');
+});
+
+test('the bullet floor holds whenever the page can be reached without it', async () => {
+  // Same resume, a page that fits at the ordinary floor. Nothing is thinned.
+  const result = await fitToPages(AT_THE_FLOOR, {
+    target: 1,
+    cuts: [],
+    posting: 'Rust, Go, React, PostgreSQL, AWS.',
+    measure: andSkills(23),
+    affords: always,
+  });
+
+  assert.equal(result.pages, 1);
+  for (const entry of [...result.structure.experience, ...result.structure.projects]) {
+    assert.equal((entry.bullets ?? []).length, 2, 'two bullets an entry, as the floor asks');
+  }
+  assert.doesNotMatch(result.log.join(' '), /single bullet/);
+});
+
+test('running out of time before any cut is tried is said, not swallowed', async () => {
+  /*
+   * This returned the full over-length resume with an empty warnings array, so
+   * a tailor that ate its clock saved three pages against a one-page rule and
+   * reported nothing. Five real tailors in three weeks came out of this branch.
+   */
+  let left = 1;
+  const result = await fitToPages(RESUME, {
+    target: 1,
+    targetIsTheirs: true,
+    cuts: [cut('job four')],
+    measure: async () => 3,
+    affords: () => left-- > 0,
+  });
+
+  assert.equal(result.pages, 3);
+  assert.deepEqual(bulletsOf(result.structure), bulletsOf(RESUME), 'nothing was cut');
+  assert.match(result.warnings[0] ?? '', /not enough time left/);
+  assert.match(result.warnings[0] ?? '', /runs to 3 pages and your rules ask for one page/);
+});
+
+/** Four projects, so the project floor is not what stops a drop. */
+const FOUR_PROJECTS: ResumeStructure = {
+  ...RESUME,
+  projects: [
+    { name: 'FraudWatch', tech: 'Java', dates: 'Aug 2026', bullets: ['project one', 'project two'] },
+    { name: 'MealApp', tech: 'React', dates: 'Feb 2025', bullets: ['meal one', 'meal two'] },
+    { name: 'LedgerFlow', tech: 'Go', dates: 'Jan 2025', bullets: ['ledger one', 'ledger two'] },
+    { name: 'Hangarwise', tech: 'Python', dates: 'Jun 2024', bullets: ['hangar one', 'hangar two'] },
+  ],
+};
+
+test('a pin is blamed for the page only when removing it would have fitted', async () => {
+  /*
+   * The sentence that was wrong six times in production, now earned.
+   *
+   * One page is reachable here and exactly one thing stands in the way: a
+   * project the person asked to keep. That is measured rather than assumed —
+   * everything including what the pins protect is applied and compiled, and
+   * only because THAT reaches the rule does the warning name the pin.
+   */
+  const onlyWithout = async (s: ResumeStructure) =>
+    (s.projects ?? []).some((p) => p.name === 'FraudWatch') ? 2 : 1;
+
+  const result = await fitToPages(FOUR_PROJECTS, {
+    target: 1,
+    targetIsTheirs: true,
+    cuts: [drop('projects', 'FraudWatch', 'Aug 2026')],
+    pinned: [{ place: 'projects', text: 'FraudWatch', label: 'FraudWatch' }],
+    measure: onlyWithout,
+    affords: always,
+  });
+
+  assert.ok(
+    result.structure.projects.some((p) => p.name === 'FraudWatch'),
+    'the pin is kept',
+  );
+  assert.equal(result.pages, 2, 'and the page rule is what gives');
+  assert.match(result.warnings[0] ?? '', /You asked to keep FraudWatch/);
+  assert.match(result.warnings[0] ?? '', /the page rule is the one that gives/);
+});
+
+test('a pin that blocks no cut is never blamed for the page', async () => {
+  /*
+   * The same resume, the same pin, and a length no cut can fix. The pin is
+   * still kept and still irrelevant to why this is long, so naming it would
+   * send somebody off to unpin a project that was never the problem.
+   */
+  const result = await fitToPages(FOUR_PROJECTS, {
+    target: 1,
+    cuts: [drop('projects', 'FraudWatch', 'Aug 2026')],
+    pinned: [{ place: 'projects', text: 'FraudWatch', label: 'FraudWatch' }],
+    measure: async () => 2,
+    affords: always,
+  });
+
+  assert.doesNotMatch(result.warnings[0] ?? '', /You asked to keep/);
+  assert.match(result.warnings[0] ?? '', /will not fit/);
+});
+
+test('the line a testing posting asks for is not the one the cap drops', async () => {
+  /*
+   * Measured across fourteen real postings, the Testing & QA line was the one
+   * the cap spent on ELEVEN of them — including, worst of all, a Quality
+   * Assurance / Test posting. The cause was not the floor and not the cap: it
+   * was that a skills line is scored on how many of its terms the posting
+   * mentions, and a QA posting names the practice rather than the tools. It
+   * says "software testing", "test plans", "quality assurance"; the line says
+   * pytest, Selenium, JUnit. Nothing matched, so the most on-point line on the
+   * page scored zero — and the heading that would have said so was offered to
+   * the scorer as the single literal term "Testing & QA", which no posting
+   * contains either.
+   */
+  const sixLines: ResumeStructure = {
+    ...RESUME,
+    skills: [
+      { category: 'Languages', items: 'Python, TypeScript, Go' },
+      { category: 'Web', items: 'React, Next.js' },
+      { category: 'Data', items: 'PostgreSQL, Redis' },
+      { category: 'Cloud & DevOps', items: 'Docker, AWS' },
+      { category: 'Practices', items: 'Code Review, Agile' },
+      // Listed last, which is where the tie-break used to send it.
+      { category: 'Testing & QA', items: 'pytest, Selenium, JUnit' },
+    ],
+  };
+  const qaPosting =
+    'Quality assurance internship. You will own software testing for two squads: writing test plans, ' +
+    'building regression coverage and reporting defects. We care about test automation.';
+
+  const result = await fitToPages(sixLines, {
+    target: 1,
+    cuts: [],
+    posting: qaPosting,
+    measure: async () => 1,
+    affords: always,
+  });
+
+  const kept = (result.structure.skills ?? []).map((g) => g.category);
+  assert.equal(kept.length, 5, 'six lines are still capped to five');
+  assert.ok(kept.includes('Testing & QA'), `a QA posting dropped the QA line: kept ${kept.join(', ')}`);
+});
+
+test('a two-word heading is not worth more than a tool the employer named', async () => {
+  /*
+   * Counting the heading per word quietly outweighed the items. On a real
+   * posting that named no tool at all, a fifty-item "AI & Data" line matching
+   * NONE of its items scored two — one each for "AI" and "Data", words almost
+   * every technical posting contains — and outranked an eight-item Languages
+   * line. The heading says what the line is about; it does not say the
+   * employer asked for any of it.
+   */
+  const twoLines: ResumeStructure = {
+    ...RESUME,
+    skills: [
+      { category: 'AI & Data', items: 'Nothing, They, Asked, For' },
+      { category: 'Languages', items: 'Python, Go' },
+      { category: 'Spare', items: 'Filler one, Filler two' },
+      { category: 'Spare two', items: 'Filler three' },
+      { category: 'Spare three', items: 'Filler four' },
+      { category: 'Spare four', items: 'Filler five' },
+    ],
+  };
+  // Says AI and says data, and names exactly one real tool: Python.
+  const posting = 'We work on AI over large data sets. You will write Python.';
+
+  const result = await fitToPages(twoLines, {
+    target: 1,
+    cuts: [],
+    posting,
+    measure: async () => 1,
+    affords: always,
+  });
+
+  const kept = (result.structure.skills ?? []).map((g) => g.category);
+  assert.ok(kept.includes('Languages'), `dropped the line naming the one tool they asked for: ${kept.join(', ')}`);
 });

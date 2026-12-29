@@ -9,6 +9,7 @@ import { asLines, storedLines } from '../../lib/changeLog';
 import { postingReadyToTailor } from '../../lib/readiness';
 import { matchRequirements } from '../../lib/requirementMatch';
 import type { RuleCheck } from '../../lib/rules';
+import { staleDates, staleDatesLines } from '../../lib/tailorGuard';
 
 /**
  * One application: its posting, and the resume written for it.
@@ -140,7 +141,29 @@ export default async function ApplicationPage({
                * Anything that is not a sentence is made into one here, where
                * every reader of a stored resume passes.
                */
-              warnings: asLines(resume.warnings),
+              /*
+               * And a note when the profile's dates have moved on since.
+               *
+               * Added at render rather than stored, for the same reason the
+               * rule checks are: a saved version is a snapshot and nothing
+               * reconciles it with a later profile edit, so correcting a date
+               * leaves every existing version printing the old one with
+               * nothing saying so. Reported, never rewritten — a version the
+               * person may already have sent is not something to restate
+               * behind their back. See tailorGuard/staleDates.
+               */
+              warnings: [
+                ...asLines(resume.warnings),
+                // In an array, not spread. `...someString` spreads its
+                // CHARACTERS, which typechecks and is how this resume's log
+                // once came out one letter per row.
+                ...staleDatesLines(
+                  staleDates(
+                    (profile?.resumeStructure ?? null) as ResumeStructure | null,
+                    resume.structure as ResumeStructure,
+                  ),
+                ),
+              ],
               version: resume.version,
             }
           : null

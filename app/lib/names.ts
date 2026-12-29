@@ -204,6 +204,36 @@ export function splitTerms(items: string): string[] {
 }
 
 /**
+ * A skills category, split into the things it is a category OF.
+ *
+ * `splitTerms` is for the items on a line; this is for the heading above
+ * them, and the two are not the same shape. A category is written as a short
+ * conjunction — "Testing & QA", "Cloud & DevOps", "Backend & Databases" — and
+ * read whole it matches almost nothing.
+ *
+ * That cost the most on-point line on the page, repeatedly and measurably. The
+ * relevance score for a skills line counts how many of its terms the posting
+ * mentions, and the heading was offered to it as ONE term: a QA posting that
+ * says "software testing", "quality assurance" and "test plans" does not
+ * contain the string "Testing & QA", so the heading answered nothing, the
+ * items (pytest, Selenium, JUnit) answered nothing either because a posting
+ * names the practice and not the tools, and the line scored zero. Measured
+ * across fourteen real postings, the Testing & QA line was dropped on eleven
+ * of them — including a Quality Assurance / Test posting, which is the worst
+ * single outcome this scoring can produce.
+ *
+ * Split on the conjunctions only, never on spaces: "Machine Learning" and
+ * "Technical Documentation" are each one thing, and cutting them into words
+ * would have "Learning" and "Technical" answering postings at random.
+ */
+export function categoryTerms(category: string): string[] {
+  return (category ?? '')
+    .split(/\s*(?:&|\/|,|\band\b)\s*/i)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/**
  * A term with any bracketed aside removed: "GitHub Actions (CI/CD)" → "GitHub
  * Actions".
  *

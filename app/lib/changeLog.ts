@@ -260,7 +260,8 @@ export function mendSplitLines(lines: string[]): string[] {
  * Filed together only because they arrive in the same array.
  *
  * Told apart by the guard's own phrasing. Every repair it writes says
- * something was put back, restored, dropped, or is not in the profile —
+ * something was put back, restored, dropped, set back, or is not in the
+ * profile —
  * they are templates in tailorGuard and honesty, not free text. Anything else
  * came from the model and is about the resume or the posting.
  *
@@ -271,7 +272,7 @@ export function mendSplitLines(lines: string[]): string[] {
  * about whether to apply.
  */
 const THE_APP_DID_THIS =
-  /\b(?:put back|putting back|restored|restoring|was dropped|were dropped|your own wording|not in your profile|has been put back|have been put back)\b/i;
+  /\b(?:put back|putting back|restored|restoring|was dropped|were dropped|your own wording|not in your profile|has been put back|have been put back|set back)\b/i;
 
 export function splitWarnings(warnings: string[]): { aboutTheApp: string[]; aboutTheJob: string[] } {
   const aboutTheApp: string[] = [];

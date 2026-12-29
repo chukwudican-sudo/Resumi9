@@ -5,7 +5,7 @@ import { saveSectionContent, saveSkills } from '../../server/actions';
 import { useUndo } from '../undo/UndoProvider';
 import { useConfirm } from '../undo/ConfirmProvider';
 import { joinLevel, levelOptions, splitLevel } from '../../lib/proficiency';
-import { splitTerms } from '../../lib/names';
+import { splitTerms, withoutAside } from '../../lib/names';
 import SectionHeading from './SectionHeading';
 
 export interface SkillGroup {
@@ -29,10 +29,74 @@ function offersLevels(key: string, label: string): boolean {
  * arriving as label-and-value the rail had two rows opening one form: clicking
  * Languages showed the skills and saved into them.
  */
+/**
+ * What of a list the database would actually keep.
+ *
+ * Save drops the empty rows before writing, so the screen and the stored copy
+ * differ by whatever blank row is waiting to be typed into. Comparing the two
+ * raw would report every untouched section as unsaved.
+ */
+export function keepableGroups(list: readonly SkillGroup[], isSkills: boolean): SkillGroup[] {
+  return isSkills
+    ? list.filter((r) => r.items.trim())
+    : list.filter((r) => r.category.trim() || r.items.trim());
+}
+
+/**
+ * Whether what is on screen is what the database holds, said in a word.
+ *
+ * This was a boolean that began false and only ever went true by saving in
+ * THIS session, so a section saved last week read "Not saved yet" the moment
+ * the page was reloaded — the app reporting its own memory as the state of
+ * somebody's data, directly under a Save button, which is the one place a
+ * wrong answer costs them an action.
+ *
+ * Pure and exported for the reason `buttonLabel` is: the bug was in the words,
+ * the words are a function of two lists, and a test can hold both.
+ */
+export function savedState(at: {
+  rows: readonly SkillGroup[];
+  stored: readonly SkillGroup[];
+  isSkills: boolean;
+  pending: boolean;
+}): string {
+  if (at.pending) return 'Saving…';
+  const mine = keepableGroups(at.rows, at.isSkills);
+  const theirs = keepableGroups(at.stored, at.isSkills);
+  // Nothing stored and nothing typed is neither saved nor unsaved.
+  if (mine.length === 0 && theirs.length === 0) return '';
+  return JSON.stringify(mine) === JSON.stringify(theirs) ? 'Saved' : 'Not saved yet';
+}
+
+/**
+ * Where a skill arriving from the insights page goes.
+ *
+ * Into the blank row already waiting if there is one, rather than below it —
+ * arriving to two empty boxes, one of them holding your term, reads as a
+ * glitch. Null when they already list it, so pressing "I've used this" on
+ * something you have does nothing rather than duplicating it.
+ */
+export function withAddedTerm(rows: readonly SkillGroup[], term: string): SkillGroup[] | null {
+  const wanted = term.trim();
+  if (!wanted) return null;
+  const listed = rows.some((r) =>
+    splitTerms(r.items ?? '').some((t) => withoutAside(t).toLowerCase() === wanted.toLowerCase()),
+  );
+  if (listed) return null;
+  const blank = rows.findIndex((r) => !r.category.trim() && !r.items.trim());
+  if (blank !== -1) {
+    const next = [...rows];
+    next[blank] = { ...next[blank], items: wanted };
+    return next;
+  }
+  return [...rows, { category: '', items: wanted }];
+}
+
 export default function SkillsSection({
   sectionKey = 'skills',
   label = 'Skills',
   groups,
+  addTerm,
   onSaved,
   onDirty,
 }: {
@@ -40,6 +104,13 @@ export default function SkillsSection({
   sectionKey?: string;
   label?: string;
   groups: SkillGroup[];
+  /**
+   * A skill the person has just said they have used, from the insights page.
+   *
+   * Put in a box, never saved on their behalf — "I've used this" is them
+   * saying it, and Save is them confirming it.
+   */
+  addTerm?: string;
   onSaved: () => void;
   onDirty: (dirty: boolean) => void;
 }) {
@@ -52,9 +123,43 @@ export default function SkillsSection({
     groups.length ? groups : [{ category: '', items: '' }],
   );
   const [pending, startTransition] = useTransition();
-  const [saved, setSaved] = useState(false);
+  /*
+   * What of this list the database would actually keep.
+   *
+   * Save drops the empty rows before writing, so the screen and the stored
+   * copy differ by whatever blank row is sitting at the bottom waiting to be
+   * typed into. Comparing the two raw would report every untouched section as
+   * unsaved. Defined once here and used by both the save and the line that
+   * reports it, so they cannot disagree about what counts.
+   */
+  const keepable = (list: SkillGroup[]) => keepableGroups(list, isSkills);
   const { offer, dismiss } = useUndo();
   const ask = useConfirm();
+
+  /*
+   * Seeded once, and only if they do not already list it.
+   *
+   * Keyed on the term so arriving with a different one seeds that one too,
+   * and guarded against re-seeding something they have since deleted in this
+   * session — a row that reappears after you remove it is the app arguing.
+   */
+  const seeded = useRef<string | null>(null);
+  useEffect(() => {
+    const term = (addTerm ?? '').trim();
+    if (!isSkills || !term || seeded.current === term.toLowerCase()) return;
+    seeded.current = term.toLowerCase();
+    /*
+     * Computed from `rows` rather than inside an updater.
+     *
+     * A flag set inside `setRows(prev => …)` and read on the next line is not
+     * reliable: React may run the updater later, or twice. The effect runs
+     * once per term, so the rows it can see are the rows it means.
+     */
+    const next = withAddedTerm(rows, term);
+    if (!next) return;
+    setRows(next);
+    onDirty(true);
+  }, [addTerm, isSkills]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The groups as the database holds them. See ProseSection for why this is a
   // ref rather than the prop, and ListSection for why it is compared by value:
@@ -75,7 +180,6 @@ export default function SkillsSection({
     // new words go in would revert the save AND throw the new words away. One
     // offer, and it belongs to the last thing that happened.
     dismiss();
-    setSaved(false);
     onDirty(true);
     setRows(next);
   };
@@ -84,7 +188,6 @@ export default function SkillsSection({
   // right now rather than from a captured copy — an undo among them, which must
   // not take away the offer it is being run from.
   const editWith = (fn: (prev: SkillGroup[]) => SkillGroup[]) => {
-    setSaved(false);
     onDirty(true);
     setRows(fn);
   };
@@ -161,15 +264,12 @@ export default function SkillsSection({
       // with no level is not — plenty of resumes list a language and stop, and
       // deleting the row because the second box is blank would be the app
       // discarding something somebody typed.
-      const clean = isSkills
-        ? rows.filter((r) => r.items.trim())
-        : rows.filter((r) => r.category.trim() || r.items.trim());
+      const clean = keepable(rows);
       // Skills are facts, because the questions and the tailoring both read
       // them as facts. Every other label-and-value section is its own row.
       stored.current = clean;
       await (isSkills ? saveSkills(clean) : saveSectionContent(sectionKey, { groups: clean }));
       onSaved();
-      setSaved(true);
       onDirty(false);
       offer({
         message: `${label} saved.`,
@@ -184,6 +284,22 @@ export default function SkillsSection({
       });
     });
   }
+
+  /*
+   * Whether what is on screen is what the database holds.
+   *
+   * This was a boolean that began false and only ever went true by saving in
+   * THIS session, so a section saved last week read "Not saved yet" the moment
+   * the page was reloaded — the app reporting its own memory as the state of
+   * somebody's data, under a Save button, which is the one place a wrong
+   * answer costs them an action. Compared against the stored groups instead,
+   * which is the question the line was always asking.
+   *
+   * `groups` is the prop, rebuilt on every render and refreshed by `onSaved`.
+   * The Undo path needs a ref for the reason given above; a value comparison
+   * does not, and the prop is the database copy.
+   */
+  const savedLabel = savedState({ rows, stored: groups, isSkills, pending });
 
   return (
     <div>
@@ -217,7 +333,6 @@ export default function SkillsSection({
                 const next = [...rows];
                 next[i] = { ...row, category: e.target.value };
                 edit(next);
-                setSaved(false);
               }}
               placeholder={levels ? 'English' : 'Languages'}
               className="w-[150px] shrink-0 rounded border border-rule-field bg-ground-surface px-3.5 py-3 text-[14.5px] outline-none transition placeholder:text-ink-ghost focus:border-accent"
@@ -270,7 +385,6 @@ export default function SkillsSection({
                   const next = [...rows];
                   next[i] = { ...row, items: e.target.value };
                   edit(next);
-                  setSaved(false);
                 }}
                 placeholder="Python, TypeScript, SQL"
                 className="w-full rounded border border-rule-field bg-ground-surface px-3.5 py-3 text-[14.5px] outline-none transition placeholder:text-ink-ghost focus:border-accent"
@@ -321,7 +435,7 @@ export default function SkillsSection({
       </div>
 
       <div className="mt-8 flex items-center justify-between border-t border-rule pt-6">
-        <span className="text-[13px] text-ink-faint">{pending ? 'Saving…' : saved ? 'Saved' : 'Not saved yet'}</span>
+        <span className="text-[13px] text-ink-faint">{savedLabel}</span>
         <button
           type="button"
           onClick={save}

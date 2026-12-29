@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { namedAtStart, namesEntry, spanFor, splitTerms, squash, waysOfNaming, whichNamed, withoutAside } from './names';
+import { categoryTerms, namedAtStart, namesEntry, spanFor, splitTerms, squash, waysOfNaming, whichNamed, withoutAside } from './names';
 
 /*
  * The sentences in here are real ones, from the 6 Nov run on the Scotiabank
@@ -144,4 +144,27 @@ test('a gloss comes off for comparison but not from the text', () => {
   assert.equal(withoutAside('GitHub Actions (CI/CD)'), 'GitHub Actions');
   assert.equal(withoutAside('React Native (Expo)'), 'React Native');
   assert.equal(withoutAside('Docker'), 'Docker');
+});
+
+test('a skills category splits on its conjunctions and nothing else', () => {
+  /*
+   * The heading was scored as one term, so "Testing & QA" only ever matched a
+   * posting that spelled it out. None do — they say "software testing" and
+   * "quality assurance" — so the line a QA employer most wanted scored zero
+   * and was the first thing off the page, on eleven of fourteen real postings
+   * including a Quality Assurance / Test role.
+   */
+  assert.deepEqual(categoryTerms('Testing & QA'), ['Testing', 'QA']);
+  assert.deepEqual(categoryTerms('Cloud & DevOps'), ['Cloud', 'DevOps']);
+  assert.deepEqual(categoryTerms('Backend & Databases'), ['Backend', 'Databases']);
+  assert.deepEqual(categoryTerms('Tools / Practices'), ['Tools', 'Practices']);
+  assert.deepEqual(categoryTerms('Frontend and Mobile'), ['Frontend', 'Mobile']);
+
+  // One thing stays one thing. Splitting on spaces would have "Learning" and
+  // "Technical" answering postings at random.
+  assert.deepEqual(categoryTerms('Machine Learning'), ['Machine Learning']);
+  assert.deepEqual(categoryTerms('Technical Documentation'), ['Technical Documentation']);
+  assert.deepEqual(categoryTerms('Languages'), ['Languages']);
+  assert.deepEqual(categoryTerms(''), []);
+  assert.deepEqual(categoryTerms('   '), []);
 });

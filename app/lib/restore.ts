@@ -1,5 +1,5 @@
 import { patternFor } from './requirementMatch';
-import { namedAtStart, namesEntry, spanFor, waysOfNaming } from './names';
+import { namedAtStart, namesEntry, spanFor, splitTerms, waysOfNaming, withoutAside } from './names';
 import { droppedKey, type DroppedEntry } from './fit';
 
 /**
@@ -446,4 +446,64 @@ export function restoreLine(entries: Restore['entries']): string {
   return `Put ${list} back, as ${names.length === 1 ? 'it was' : 'they were'} before the page limit took ${
     names.length === 1 ? 'it' : 'them'
   } off.`;
+}
+
+/**
+ * Skills groups the person has in their profile and this resume does not show.
+ *
+ * The edit model is handed the tailored resume and nothing else, and a skills
+ * group that was capped or cut is simply not in it. So an instruction naming
+ * one was answered truthfully and uselessly: *"I don't see a Testing & QA
+ * skills category in your profile"* — about a group with twelve terms in it,
+ * twice. Measured across one account's last eight versions, the group was
+ * absent from seven; the one that had it was the version where the person put
+ * it back by hand.
+ *
+ * Entries have `couldComeBack` for this, built from the dropped record. A
+ * skills line has no such record and deliberately so — `fit.ts` does not file
+ * one, because a line is not something anybody asks back by name and the
+ * restore path splices entries, not lines. The profile is the record instead,
+ * which also covers the group that was never cut at all because the tailor
+ * simply never used it.
+ *
+ * The items come too, not just the heading. A model told only that "Testing &
+ * QA" exists has to invent its contents or ask, and asking is what it did.
+ */
+export function skillsNotOnThePage(
+  profile: { skills?: { category?: string; items?: string }[] } | null,
+  onThePage: { skills?: { category?: string; items?: string }[] } | null,
+): { category: string; items: string }[] {
+  const key = (text: unknown) => String(text ?? '').trim().toLowerCase();
+  const shown = new Set((onThePage?.skills ?? []).map((g) => key(g?.category)).filter(Boolean));
+  /*
+   * The terms already printed, whatever heading they ended up under.
+   *
+   * The tailor regroups skills freely and renames the headings while it is
+   * there — one real account's versions carry "Testing, QA & SDLC" and
+   * "Systems & Embedded-Adjacent", neither of which is what the profile calls
+   * them. Matching on the heading alone would report a group as missing while
+   * every term in it sits on the page, and the model would add a second copy.
+   *
+   * Only an exact subset counts as shown. A group whose terms are PARTLY
+   * there is still worth telling the model about — that is how "replace the
+   * Frontend line with my Testing & QA line" gets carried out with the full
+   * group rather than the half of it that survived.
+   */
+  const printed = new Set(
+    (onThePage?.skills ?? []).flatMap((g) => splitTerms(String(g?.items ?? ''))).map((t) => key(withoutAside(t))),
+  );
+  const seen = new Set<string>();
+  const out: { category: string; items: string }[] = [];
+  for (const group of profile?.skills ?? []) {
+    const category = String(group?.category ?? '').trim();
+    const items = String(group?.items ?? '').trim();
+    if (!category || !items) continue;
+    const k = key(category);
+    if (shown.has(k) || seen.has(k)) continue;
+    const terms = splitTerms(items).map((t) => key(withoutAside(t)));
+    if (terms.length && terms.every((t) => printed.has(t))) continue;
+    seen.add(k);
+    out.push({ category, items });
+  }
+  return out;
 }

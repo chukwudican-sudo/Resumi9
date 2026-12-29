@@ -289,4 +289,75 @@ export const PEOPLE: readonly Person[] = [
       { role: 'Data Engineering Intern', text: 'Build data pipelines over large document corpora. Python, DuckDB, Parquet.' },
     ],
   },
+
+  {
+    name: 'over-a-page',
+    tests: 'more content than its one-page rule can hold, with a QA line listed last',
+    /*
+     * The shape every acceptance check was missing.
+     *
+     * Run across the other eight profiles, the fitter reaches its page target
+     * sixteen times out of sixteen: they start one page over and trimming is
+     * enough. So nothing here ever reached the branch that decides what to do
+     * when the target CANNOT be reached — which is where six real three-page
+     * resumes came from. A suite whose every case succeeds cannot tell you
+     * what failure does.
+     *
+     * Two things make this one genuinely unreachable, and both are ordinary:
+     *
+     *   - Two credentials, each with bullets. Education is never cut, so it is
+     *     a fixed cost under every floor the cutter can reach. Every other
+     *     fixture has exactly one degree, which is why none of them has this
+     *     problem.
+     *   - Bullets at the length people actually write them. Measured across
+     *     the 26 real profiles in production, a bullet averages 90-219
+     *     characters and runs to 296; across the eight fixtures it averaged
+     *     51-65 and never passed 88. Not one fixture bullet was as long as the
+     *     average real one, so every fixture resume cost about half the
+     *     vertical space of a real one and no fixture could outgrow its own
+     *     page rule.
+     *
+     * The QA posting is here for a second reason. Technical Skills carries six
+     * groups, so the cap has to spend one, and the group that answers a
+     * testing posting most directly is the one listed LAST — which is the
+     * position a tie-break used to decide by.
+     */
+    profile: {
+      name: 'Daniel Okonkwo',
+      contact: { email: 'd@example.com', phone: '555-0177' },
+      education: [
+        { school: 'Toronto Metropolitan University', location: 'Toronto, ON', degree: 'BEng Software Engineering', dates: 'Sep 2022 – Apr 2027 (Expected)', bullets: ['Relevant coursework: Software Quality Assurance, Distributed Systems, Compilers, Database Design', 'Dean\u2019s list in three of four completed terms while working part-time through all of them'] },
+        { school: 'Seneca Polytechnic', location: 'Toronto, ON', degree: 'Diploma, Computer Programming', dates: 'Sep 2020 – Apr 2022', bullets: ['Graduated with honours after transferring in with no prior programming background', 'Capstone built a load-testing harness still used by the program as a teaching example'] },
+      ],
+      experience: [
+        { title: 'Software Developer Intern', org: 'Meridian Freight Systems', location: 'Mississauga, ON', dates: 'May 2026 – Dec 2026', bullets: ['Rebuilt the shipment-tracking ingestion path so a carrier feed that previously took eleven minutes to process completed in under forty seconds', 'Wrote the regression suite that now gates every release, covering the fourteen carrier formats the team had been testing by hand before each deploy', 'Traced an intermittent duplicate-shipment bug to a retry that did not check idempotency keys, and shipped the fix with a test that reproduced it first', 'Documented the ingestion contract after two downstream teams built against undocumented behaviour and both broke on the same release'] },
+        { title: 'Quality Assurance Analyst (Co-op)', org: 'Halberd Medical Software', location: 'Toronto, ON', dates: 'Jan 2026 – Apr 2026', bullets: ['Built an automated test suite in Selenium and pytest covering the twelve clinical workflows that had previously been checked manually every sprint', 'Found and documented 63 defects across two releases, including a dosage-rounding error in a calculator that had been in production for nine months', 'Wrote the test plans the team now reuses for every regulated release, mapping each clinical requirement to the cases that exercise it', 'Set up nightly runs in CI so a broken workflow was reported the next morning rather than discovered during the release checklist'] },
+        { title: 'Teaching Assistant, Software Testing', org: 'Toronto Metropolitan University', location: 'Toronto, ON', dates: 'Sep 2025 – Dec 2025', bullets: ['Ran weekly labs on unit testing and coverage for ninety students across three sections', 'Rewrote the mocking lab after tracking where students consistently got stuck, cutting the questions on it by about half the following term', 'Marked 300 assignments against a shared rubric and moderated the borderline cases with the instructor'] },
+        { title: 'Junior Web Developer (Part-time)', org: 'Bluewater Dental Group', location: 'Oakville, ON', dates: 'Sep 2022 – Apr 2023', bullets: ['Rebuilt the appointment request form after tracking that two thirds of visitors abandoned it on the second screen, and cut abandonment to under a fifth', 'Moved the site to static hosting and set up uptime alerting after an outage went unnoticed over a long weekend', 'Trained the office manager to publish copy changes herself, which removed the developer from the loop for routine edits'] },
+        { title: 'IT Support Assistant', org: 'Seneca Polytechnic', location: 'Toronto, ON', dates: 'May 2021 – Aug 2022', bullets: ['Handled around forty tickets a week across imaging, accounts and classroom hardware for a campus of eight thousand students', 'Wrote the runbook for lab reimaging that cut a two-hour job to twenty minutes and let a student assistant do it unsupervised'] },
+      ],
+      projects: [
+        { name: 'Flakehunter', tech: 'Python, pytest, GitHub Actions', dates: 'Jun 2026 – Present', bullets: ['Built a tool that reruns a failing test suite under controlled seeds and reports which failures are genuinely flaky rather than genuinely broken', 'Ran it over three open-source repositories and identified nineteen flaky tests, eleven of which the maintainers confirmed and fixed', 'Published it with a documented API after two other students asked to use it on their own coursework repositories'] },
+        { name: 'Parcelmap', tech: 'TypeScript, Next.js, PostgreSQL', dates: 'Jan 2026 – May 2026', bullets: ['Built a route-visualisation tool for small courier companies, serving live positions for up to two hundred vehicles on one map', 'Cut the initial map load from four seconds to under one by clustering server-side instead of shipping every point to the browser', 'Backfilled eighteen months of historical routes without blocking live traffic, using a batched writer that paused under load'] },
+        { name: 'Ledgerproof', tech: 'Go, SQLite', dates: 'Aug 2025 – Nov 2025', bullets: ['Built a double-entry bookkeeping library that refuses to persist a transaction whose debits and credits do not balance', 'Covered the balance invariant with property-based tests that generate random transaction sets and assert the ledger never reconciles wrongly'] },
+        { name: 'Coverglass', tech: 'Python, Coverage.py', dates: '2025', bullets: ['Built a coverage reporter that flags which uncovered lines are reachable from a public entry point and which are dead', 'Measured it against four repositories and found that about a third of reported gaps were unreachable code rather than untested code', 'Wrote it up after a maintainer told me the number had been quietly ignored for two years because nobody trusted it'] },
+        { name: 'Queuelight', tech: 'Go, Redis', dates: '2024', bullets: ['Built a job queue that surfaces per-job latency percentiles rather than a single average, after an average hid a tail that was timing out', 'Load-tested it to twelve thousand jobs a minute on one machine and documented where it stops being the right tool'] },
+        { name: 'Stacktrace Reader', tech: 'TypeScript', dates: '2024', bullets: ['Browser tool that collapses a stack trace to the frames inside your own code, which is usually three of forty', 'Built after watching four classmates scroll past the same framework frames on every assignment'] },
+        { name: 'Shelfwise', tech: 'React Native, Expo', dates: '2025', bullets: ['Inventory scanner for independent bookshops with offline sync and conflict resolution per title rather than per shelf', 'Resolved edit conflicts by last-write-wins per record after measuring that per-shelf merging confused every one of six testers'] },
+      ],
+      skills: [
+        { category: 'Languages', items: 'Python, TypeScript, Go, Java, SQL' },
+        { category: 'Web', items: 'React, Next.js, Node.js, REST API Design' },
+        { category: 'Data', items: 'PostgreSQL, SQLite, Redis' },
+        { category: 'Cloud & DevOps', items: 'Docker, GitHub Actions (CI/CD), AWS' },
+        { category: 'Practices', items: 'Code Review, Technical Documentation, Agile' },
+        { category: 'Testing & QA', items: 'pytest, Selenium, JUnit, Test Planning, Regression Testing, Coverage Analysis' },
+      ],
+    },
+    rules: [onePage],
+    postings: [
+      { role: 'Quality Assurance Engineer (Intern)', text: 'Quality assurance internship on a regulated clinical product. You will own software testing for two squads: writing test plans, building regression coverage, and reporting defects against clinical requirements. We care about test automation, reproducible bug reports, and a candidate who has done manual testing and wants to automate it. Experience with CI and with the software development life cycle is valued.' },
+      { role: 'Backend Developer (Intern)', text: 'Backend internship in Python and Go. You will work on data ingestion pipelines behind a REST API with PostgreSQL, and ship through Docker and GitHub Actions. We care about query performance and about services that fail loudly rather than quietly.' },
+    ],
+  },
 ];

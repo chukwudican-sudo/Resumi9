@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
-import { NoToolUseError, REQUEST_BUDGET_MS, TruncatedError, callClaude } from '../../../../lib/anthropic';
+import { MAX_DURATION_S, NoToolUseError, REQUEST_BUDGET_MS, TruncatedError, callClaude } from '../../../../lib/anthropic';
 import { TAILOR_INVARIANT, buildUserContext } from '../../../../lib/systemPrompt';
 import type { ResumeStructure } from '../../../../lib/types';
 import { surfaceRepairs, validateTailored, withoutUndoneClaims } from '../../../../lib/tailorGuard';
@@ -32,6 +32,7 @@ import {
   getLatestResume,
   getProfile,
   getSupportingFacts,
+  attemptInFlight,
   beginAttempt,
   endAttempt,
   refundCredit,
@@ -98,6 +99,33 @@ export async function POST(_request: Request, { params }: { params: { id: string
   // credit to produce nothing.
   if (!hasEnoughToTailor(profileStructure)) {
     return errorResponse({ type: 'generic', message: 'Build your profile first.' }, 400);
+  }
+
+  /*
+   * One tailor at a time per application, so a retry cannot buy a duplicate.
+   *
+   * The spend sits before the generation on purpose — the other order lets two
+   * tabs both produce a resume on the last remaining credit — and nothing
+   * stopped the SAME tab spending twice. The wait ladder in the browser runs
+   * out of things to say at twenty-eight seconds against a measured average of
+   * fifty-one, so the page spends the back half of every tailor on "Saving
+   * this version" with no way to tell slow from dead. People reload, see no
+   * version, and press again. One application in three weeks of production was
+   * tailored twice seventy-seven seconds apart, and both versions saved.
+   *
+   * Checked before this request opens its own attempt row, or it would find
+   * itself. Bounded by the request ceiling, so a request the platform killed
+   * mid-flight stops blocking the application the moment it could no longer be
+   * alive — an open row older than that is evidence of a death, not of work.
+   */
+  if (await attemptInFlight(userId, 'tailor', params.id, MAX_DURATION_S)) {
+    return errorResponse(
+      {
+        type: 'generic',
+        message: 'This resume is already being tailored. Give it a moment — it has not failed, and it has not cost you a second credit.',
+      },
+      409,
+    );
   }
 
   /*

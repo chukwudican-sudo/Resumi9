@@ -53,7 +53,6 @@ export default function ContactSection({
   onDirty: (dirty: boolean) => void;
 }) {
   const [pending, startTransition] = useTransition();
-  const [saved, setSaved] = useState(false);
   const { offer, dismiss } = useUndo();
 
   // Updated the moment a save goes out rather than waiting for the refresh to
@@ -81,7 +80,6 @@ export default function ContactSection({
     startTransition(async () => {
       await saveContactAndRefresh(contact);
       onSaved();
-      setSaved(true);
       onDirty(false);
       if (andContinue) onNext();
       offer({
@@ -95,6 +93,23 @@ export default function ContactSection({
       });
     });
   }
+
+  /*
+   * Whether what is in the boxes is what the database holds.
+   *
+   * Same bug as SkillsSection: a boolean that began false and only went true
+   * by saving in this session, so details saved last week read "Not saved yet"
+   * on every reload. Here the stored copy is already a prop, which is what
+   * Undo writes back — so the comparison is exact rather than inferred.
+   */
+  const unsaved = FIELDS.some((f) => (contact[f.key] ?? '').trim() !== (stored[f.key] ?? '').trim());
+  const savedLabel = pending
+    ? 'Saving…'
+    : FIELDS.every((f) => !(contact[f.key] ?? '').trim()) && FIELDS.every((f) => !(stored[f.key] ?? '').trim())
+      ? ''
+      : unsaved
+        ? 'Not saved yet'
+        : 'Saved';
 
   return (
     <div>
@@ -118,7 +133,6 @@ export default function ContactSection({
                 // See SkillsSection.edit: a "saved · Undo" offer still standing
                 // would revert this typing along with the save.
                 dismiss();
-                setSaved(false);
                 onDirty(true);
                 onChange({ ...contact, [f.key]: e.target.value });
                 // Once a message is on screen it clears the moment it stops
@@ -154,7 +168,7 @@ export default function ContactSection({
 
       <div className="mt-8 flex items-center justify-between border-t border-rule pt-6">
         <span className="text-[13px] text-ink-faint">
-          {pending ? 'Saving…' : saved ? 'Saved' : 'Not saved yet'}
+          {savedLabel}
         </span>
         <div className="flex items-center gap-3">
           <button

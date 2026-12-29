@@ -1107,3 +1107,89 @@ export function surfaceRepairs(repairs: Repair[]): { warnings: string[]; log: st
     log: repairs.map((r) => r.logLine),
   };
 }
+
+/** An entry whose dates on a saved resume no longer match the profile. */
+export interface StaleDate {
+  /** What to call the entry, in the person's own words. */
+  what: string;
+  /** What the saved version prints. */
+  onThePage: string;
+  /** What the profile says now. */
+  inProfile: string;
+}
+
+/**
+ * Entries whose dates a later profile edit has left behind.
+ *
+ * A saved resume version is a snapshot, and the only thing that reconciles it
+ * with the profile is the guard — which runs on a tailor or an edit and
+ * nowhere else. So correcting a date in the profile leaves every version that
+ * already exists printing the old one, and the only way to find out is to
+ * apply some unrelated edit and watch the dates change. Reported from one real
+ * account: *"an existing version keeps the old dates after the profile is
+ * fixed, until some edit is applied."*
+ *
+ * Reporting rather than rewriting, and that is a deliberate choice about
+ * something the person may already have sent. Silently restating the dates on
+ * a version they emailed last week would make the app's copy disagree with the
+ * PDF in somebody's inbox, with nothing saying it had happened. A line that
+ * says which dates have moved leaves the decision where it belongs.
+ *
+ * Matched on employer, project name and school — never on dates, which are the
+ * thing being compared. An entry renamed since it was saved is not reported,
+ * because nothing can tell it from a different entry; that is the same limit
+ * `droppedKey` documents, and the same data-model gap behind it.
+ */
+export function staleDates(
+  profile: ResumeStructure | null | undefined,
+  saved: ResumeStructure | null | undefined,
+): StaleDate[] {
+  if (!profile || !saved) return [];
+  const out: StaleDate[] = [];
+
+  const compare = <T,>(
+    savedList: T[] | undefined,
+    profileList: T[] | undefined,
+    nameOf: (item: T) => string,
+    datesOf: (item: T) => string | null | undefined,
+  ) => {
+    for (const entry of savedList ?? []) {
+      const name = norm(nameOf(entry));
+      if (!name) continue;
+      const source = (profileList ?? []).find((candidate) => norm(nameOf(candidate)) === name);
+      if (!source) continue;
+      const theirs = asText(datesOf(source));
+      const printed = asText(datesOf(entry));
+      // Only a real difference. A reformat is not a stale date, and the whole
+      // point of dateKey is that "May – Aug 2025" and "May 2025 – Aug 2025"
+      // are the same range typed two ways.
+      if (!theirs || !printed || dateKey(theirs) === dateKey(printed)) continue;
+      out.push({ what: nameOf(entry), onThePage: printed, inProfile: theirs });
+    }
+  };
+
+  compare(saved.experience, profile.experience, (e) => e.org ?? '', (e) => e.dates);
+  compare(saved.projects, profile.projects, (p) => p.name ?? '', (p) => p.dates);
+  compare(saved.education, profile.education, (e) => e.school ?? '', (e) => e.dates);
+
+  return out;
+}
+
+/**
+ * The sentence shown when a version's dates have been left behind.
+ *
+ * Returns a LIST, so a caller appending it to `warnings` cannot spread a
+ * string into its own characters — which typechecks, and is how one real
+ * resume's change log came to be stored one letter per row.
+ *
+ * Names them. "Some dates are out of date" sends somebody comparing two
+ * screens; the whole value of noticing is in saying which.
+ */
+export function staleDatesLines(stale: readonly StaleDate[]): string[] {
+  if (!stale.length) return [];
+  const named = stale.map((s) => `${s.what} (${s.onThePage}, now ${s.inProfile})`).join('; ');
+  return [
+    `Your profile's dates have changed since this version was saved: ${named}. ` +
+      'This version still prints the old ones — tailor again, or apply any change, and they are set back to what your profile says.',
+  ];
+}

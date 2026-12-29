@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readInstruction } from './asked';
-import { normaliseTailored, surfaceRepairs, validateTailored, withoutUndoneClaims } from './tailorGuard';
+import { normaliseTailored, staleDates, staleDatesLines, surfaceRepairs, validateTailored, withoutUndoneClaims } from './tailorGuard';
 import type { ResumeStructure } from './types';
 
 /**
@@ -906,4 +906,80 @@ test('a skill the person asked for is not stripped as invented', () => {
     alsoSaid: 'add Kubernetes to my skills',
   });
   assert.ok(JSON.stringify(asAsked.structure.skills).includes('Kubernetes'), 'they said it, so it is theirs');
+});
+
+/*
+ * ---------------------------------------------------------------------------
+ * Dates a later profile edit has left behind.
+ *
+ * A saved version is a snapshot and only the guard reconciles it with the
+ * profile — on a tailor or an edit, and nowhere else. So correcting a date in
+ * the profile leaves every existing version printing the old one, and the only
+ * way to find out was to apply some unrelated edit and watch them change.
+ * ---------------------------------------------------------------------------
+ */
+
+const dated = (dates: string): ResumeStructure => ({
+  name: 'A Person',
+  contact: { email: 'a@example.com' },
+  education: [{ school: 'A University', location: 'Toronto, ON', degree: 'BEng', dates: 'Sep 2023 – Apr 2027', bullets: ['Coursework'] }],
+  experience: [{ title: 'Engineer', org: 'Northwind', location: 'Toronto, ON', dates, bullets: ['one', 'two'] }],
+  projects: [{ name: 'Tideline', tech: 'Rust', dates: '2026', bullets: ['one'] }],
+  skills: [{ category: 'Languages', items: 'Rust' }],
+});
+
+test('a date the profile has since changed is reported', () => {
+  const stale = staleDates(dated('May 2026 – Dec 2026'), dated('May 2026 – Aug 2026'));
+  assert.deepEqual(stale, [
+    { what: 'Northwind', onThePage: 'May 2026 – Aug 2026', inProfile: 'May 2026 – Dec 2026' },
+  ]);
+  const lines = staleDatesLines(stale);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /Northwind \(May 2026 – Aug 2026, now May 2026 – Dec 2026\)/);
+});
+
+test('matching dates are not reported', () => {
+  assert.deepEqual(staleDates(dated('May 2026 – Aug 2026'), dated('May 2026 – Aug 2026')), []);
+});
+
+test('a reformat is not a stale date', () => {
+  // The whole point of dateKey: one range, typed two ways.
+  assert.deepEqual(staleDates(dated('May 2026 – Aug 2026'), dated('May – Aug 2026')), []);
+});
+
+test('an entry the profile no longer has is not reported', () => {
+  // Nothing can tell a renamed entry from a different one, so it says nothing
+  // rather than guessing. Same limit as droppedKey, same gap behind it.
+  const profile = dated('May 2026 – Dec 2026');
+  const saved = dated('May 2026 – Aug 2026');
+  saved.experience[0].org = 'Renamed Since';
+  assert.deepEqual(staleDates(profile, saved), []);
+});
+
+test('projects and schools are checked too, not only jobs', () => {
+  const profile = dated('May 2026 – Aug 2026');
+  const saved = dated('May 2026 – Aug 2026');
+  profile.projects[0].dates = '2027';
+  profile.education[0].dates = 'Sep 2023 – Apr 2028';
+  const stale = staleDates(profile, saved);
+  assert.deepEqual(stale.map((s) => s.what).sort(), ['A University', 'Tideline']);
+});
+
+test('no line at all when nothing is stale, and nothing to spread', () => {
+  /*
+   * A list rather than a string, deliberately. A caller appending a string to
+   * `warnings` with a spread gets its CHARACTERS, which typechecks — and is
+   * how one real resume's change log came to be stored one letter per row.
+   */
+  assert.deepEqual(staleDatesLines([]), []);
+  const spread = [...staleDatesLines([])];
+  assert.deepEqual(spread, []);
+  const one = [...staleDatesLines([{ what: 'X', onThePage: '2025', inProfile: '2026' }])];
+  assert.equal(one.length, 1, 'one sentence, not one entry per letter');
+});
+
+test('a missing profile or a missing version says nothing', () => {
+  assert.deepEqual(staleDates(null, dated('2026')), []);
+  assert.deepEqual(staleDates(dated('2026'), null), []);
+  assert.deepEqual(staleDates(null, null), []);
 });

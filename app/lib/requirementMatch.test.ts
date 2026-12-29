@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import test from 'node:test';
-import { gapsAfterEdit, matchRequirements, rescore } from './requirementMatch';
+import { gapsAfterEdit, matchRequirements, narrowGaps, rescore } from './requirementMatch';
 import type { ResumeStructure } from './types';
 
 function resume(over: Partial<ResumeStructure> = {}): ResumeStructure {
@@ -160,4 +160,82 @@ test('a resume with no score to move keeps none', () => {
 
 test('a posting with no requirements cannot move the score', () => {
   assert.equal(rescore(35, ['a'], [], []), 35);
+});
+
+/*
+ * ---------------------------------------------------------------------------
+ * The insights gap list.
+ *
+ * It listed 300+ missing skills across 306 postings, and a good share of them
+ * were things the person had already said. Three separate causes, all visible
+ * on screen and none of them in the SQL.
+ * ---------------------------------------------------------------------------
+ */
+
+const gap = (requirement: string, demand = 2) => ({ requirement, demand });
+
+test('a skill the person has, spelled their way, is not a gap', () => {
+  /*
+   * `haystack.includes(requirement)` is a substring test and it only works in
+   * one direction. A posting asking for "Microsoft Excel" never matched a
+   * profile saying "Excel", and "Nodejs" never matched "Node.js".
+   */
+  const haystack = 'Python, Node.js, React, Excel, Azure, Google Cloud, pytest';
+  assert.deepEqual(narrowGaps([gap('nodejs')], haystack), []);
+  assert.deepEqual(narrowGaps([gap('node.js')], haystack), []);
+  assert.deepEqual(narrowGaps([gap('reactjs')], haystack), []);
+  assert.deepEqual(narrowGaps([gap('microsoft excel')], haystack), []);
+  assert.deepEqual(narrowGaps([gap('microsoft azure')], haystack), []);
+  assert.deepEqual(narrowGaps([gap('gcp')], haystack), []);
+});
+
+test('a skill they really have not mentioned stays a gap', () => {
+  // The list still has to be useful. Related is not the same as present:
+  // PyTorch on the resume does not answer a posting asking for TensorFlow.
+  const haystack = 'Python, PyTorch, pandas';
+  assert.deepEqual(narrowGaps([gap('tensorflow', 7)], haystack), [{ requirement: 'tensorflow', demand: 7 }]);
+  assert.deepEqual(narrowGaps([gap('kubernetes', 11)], haystack), [{ requirement: 'kubernetes', demand: 11 }]);
+});
+
+test('a requirement is not answered by a fragment of a longer word', () => {
+  // The substring test fired on anything, anywhere. "R" is the one that shows
+  // it: every haystack contains the letter r.
+  assert.deepEqual(narrowGaps([gap('r', 9)], 'Ruby on Rails, PowerShell'), [{ requirement: 'r', demand: 9 }]);
+  assert.deepEqual(narrowGaps([gap('go', 4)], 'MongoDB, Django'), [{ requirement: 'go', demand: 4 }]);
+});
+
+test('two spellings of one thing are one gap, at the larger demand', () => {
+  /*
+   * Counted per spelling in SQL, so "Azure" (22 postings) and "Microsoft
+   * Azure" (7) arrived as two rows. On screen that is the same gap listed
+   * twice with its weight split in half.
+   */
+  const merged = narrowGaps([gap('azure', 22), gap('microsoft azure', 7)], 'nothing here');
+  assert.equal(merged.length, 1, JSON.stringify(merged));
+  // The fuller spelling is the better label, and the demand is the larger of
+  // the two rather than their sum — both may be counting the same posting.
+  assert.deepEqual(merged, [{ requirement: 'microsoft azure', demand: 22 }]);
+});
+
+test('acronym and phrase are one gap too', () => {
+  assert.deepEqual(
+    narrowGaps([gap('gcp', 11), gap('google cloud', 2)], 'nothing here'),
+    [{ requirement: 'google cloud', demand: 11 }],
+  );
+  assert.deepEqual(
+    narrowGaps([gap('sdlc', 5), gap('software development life cycle', 3)], 'nothing here'),
+    [{ requirement: 'software development life cycle', demand: 5 }],
+  );
+});
+
+test('gaps come back most asked for first', () => {
+  assert.deepEqual(
+    narrowGaps([gap('jira', 18), gap('rust', 13), gap('aws', 31)], 'nothing here').map((g) => g.requirement),
+    ['aws', 'jira', 'rust'],
+  );
+});
+
+test('an empty profile makes everything a gap, and nothing throws', () => {
+  assert.deepEqual(narrowGaps([gap('aws', 3)], ''), [{ requirement: 'aws', demand: 3 }]);
+  assert.deepEqual(narrowGaps([], 'Python'), []);
 });

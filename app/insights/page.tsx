@@ -85,8 +85,16 @@ export default async function InsightsPage() {
                       </span>
                     </div>
                   </div>
+                  {/*
+                    * The gap goes with them.
+                    *
+                    * This was a bare link to the skills editor on every row —
+                    * identical whichever gap you pressed, so the one thing the
+                    * click meant was the one thing it did not carry. With
+                    * three hundred gaps on the page that is a memory test.
+                    */}
                   <Link
-                    href="/setup?section=skills"
+                    href={`/setup?section=skills&add=${encodeURIComponent(gap.requirement)}`}
                     className="shrink-0 whitespace-nowrap rounded border border-rule-field px-4 py-2 text-[13px] text-ink-prose transition hover:border-accent hover:text-accent"
                   >
                     I&rsquo;ve used this

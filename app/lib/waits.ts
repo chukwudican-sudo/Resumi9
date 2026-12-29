@@ -59,18 +59,37 @@ export const DOWNLOAD_WHY =
  * way in, or when the application was first saved. Ticking it again here would
  * be claiming work that is not happening.
  *
- * The last two steps are real and separate from the model call: the guard that
- * checks nothing was dropped or invented, and the write. The two before them
- * are that one call shown as two. Nothing can see inside it to know when one
- * part ends, and one line sitting still for thirty seconds reads as dead.
+ * The last three steps are real and separate from the model call: the guard
+ * that checks nothing was dropped, the page fit, and the write. The two before
+ * them are that one call shown as two. Nothing can see inside it to know when
+ * one part ends, and one line sitting still for thirty seconds reads as dead.
+ *
+ * **The numbers are measured, not guessed, and they were wrong by half.** This
+ * ladder totalled twenty-eight seconds. Across sixty-seven real tailors the
+ * average was fifty-one seconds and the longest seventy-two — so for the back
+ * half of every single tailor the page sat on "Saving this version" with the
+ * reassurance under it, and the step that was actually running (the page fit,
+ * three or four compiles) was not on the list at all. People read that as a
+ * hang, reloaded, saw no version yet and pressed the button again. The guard
+ * in the tailor route is what stops that costing a second credit; this is what
+ * stops it looking broken in the first place.
  */
 export const TAILOR_STEPS: Step[] = [
-  { label: "Matching it against what you've done", past: "Matched it against what you've done", ms: 7_000 },
-  { label: 'Rewriting your experience', past: 'Rewrote your experience', ms: 15_000 },
+  { label: "Matching it against what you've done", past: "Matched it against what you've done", ms: 9_000 },
+  { label: 'Rewriting your experience', past: 'Rewrote your experience', ms: 26_000 },
   // What this step actually does today is check that no entry, skill or date
   // went missing. It said "nothing was invented", which nothing checked.
-  { label: 'Checking nothing was dropped', past: 'Checked nothing was dropped', ms: 4_000 },
-  { label: 'Saving this version', past: 'Saved this version', ms: 2_000 },
+  { label: 'Checking nothing was dropped', past: 'Checked nothing was dropped', ms: 5_000 },
+  /*
+   * A real step that the ladder never mentioned, and a slow one.
+   *
+   * fitToPages compiles the document to count its pages, and then compiles
+   * again for each candidate it tries — three or four compiles on a resume
+   * that runs long, a second and a half apiece. It was happening underneath
+   * "Saving this version", which is why that line appeared to hang.
+   */
+  { label: 'Fitting it to the page', past: 'Fitted it to the page', ms: 9_000 },
+  { label: 'Saving this version', past: 'Saved this version', ms: 3_000 },
 ];
 
 /**

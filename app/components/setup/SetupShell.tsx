@@ -551,6 +551,18 @@ export default function SetupShell({
                 sectionKey={open.key}
                 label={open.label}
                 groups={open.key === 'skills' ? skillGroups : groupsOf(open.key)}
+                /*
+                 * The gap somebody arrived here to add.
+                 *
+                 * "I've used this" on the insights page was a bare link to
+                 * this screen and nothing more — it named the skill on the
+                 * page you left and then dropped it, so you arrived at an
+                 * editor with three hundred gaps behind you and had to
+                 * remember which one you clicked. It is carried, put in a box,
+                 * and still not saved until they press Save: the insights page
+                 * promises that nothing lands on a resume unless they say so.
+                 */
+                addTerm={open.key === 'skills' ? (searchParams.get('add') ?? undefined) : undefined}
                 onSaved={() => { confirm(open.key); afterSave(); }}
                 onDirty={setDirty}
               />

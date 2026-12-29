@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { couldComeBack, readRestore, restoreLine, withRestored } from './restore';
+import { couldComeBack, readRestore, restoreLine, skillsNotOnThePage, withRestored } from './restore';
 import { droppedKey, type DroppedEntry } from './fit';
 
 const job = (name: string, index: number): DroppedEntry => ({
@@ -502,4 +502,86 @@ test('a bullet list of empty strings counts as nothing under it', () => {
   const out = withRestored(page, [project('Rate Limit Lab', 0)]);
   assert.deepEqual(out.projects[0].bullets, ['built a thing']);
   assert.equal(out.projects[0].tech, 'x', 'a field it did have is still its own');
+});
+
+/*
+ * ---------------------------------------------------------------------------
+ * The skills groups an edit cannot see.
+ *
+ * "Replace the Frontend & Mobile line with my Testing & QA line" was answered
+ * "I don't see a Testing & QA skills category in your profile", twice, about a
+ * group holding twelve terms. The model was telling the truth: the edit route
+ * hands it the tailored resume and nothing else, and that group had been
+ * capped off the page. Across one account's last eight versions it was absent
+ * from seven.
+ * ---------------------------------------------------------------------------
+ */
+
+const PROFILE_SKILLS = {
+  skills: [
+    { category: 'Languages', items: 'Python, TypeScript, C++' },
+    { category: 'Frontend & Mobile', items: 'React, React Native' },
+    { category: 'Testing & QA', items: 'pytest, Selenium, JUnit' },
+  ],
+};
+
+test('a group the page does not show is offered, with its items', () => {
+  const unused = skillsNotOnThePage(PROFILE_SKILLS, {
+    skills: [
+      { category: 'Languages', items: 'Python, TypeScript' },
+      { category: 'Frontend & Mobile', items: 'React' },
+    ],
+  });
+  assert.deepEqual(unused, [{ category: 'Testing & QA', items: 'pytest, Selenium, JUnit' }]);
+});
+
+test('a group that is on the page is not offered back', () => {
+  const unused = skillsNotOnThePage(PROFILE_SKILLS, PROFILE_SKILLS);
+  assert.deepEqual(unused, []);
+});
+
+test('a group renamed by the tailor counts as shown when every term is there', () => {
+  /*
+   * The tailor regroups and renames headings while it is there: real versions
+   * carry "Testing, QA & SDLC" and "Systems & Embedded-Adjacent", neither of
+   * which is what the profile calls them. Matching on the heading alone would
+   * report a group as missing while all of it sat on the page, and the model
+   * would add a second copy of every term.
+   */
+  const unused = skillsNotOnThePage(PROFILE_SKILLS, {
+    skills: [
+      { category: 'Languages', items: 'Python, TypeScript, C++' },
+      { category: 'Testing, QA & SDLC', items: 'pytest, Selenium, JUnit' },
+      { category: 'Frontend & Mobile', items: 'React, React Native' },
+    ],
+  });
+  assert.deepEqual(unused, []);
+});
+
+test('a group only partly on the page is still offered in full', () => {
+  // Half of it survived the cut. The instruction names the group, so the model
+  // needs all of it, not the half that happened to stay.
+  const unused = skillsNotOnThePage(PROFILE_SKILLS, {
+    skills: [
+      { category: 'Languages', items: 'Python, TypeScript, C++' },
+      { category: 'Frontend & Mobile', items: 'React, React Native' },
+      { category: 'Quality', items: 'pytest' },
+    ],
+  });
+  assert.deepEqual(unused, [{ category: 'Testing & QA', items: 'pytest, Selenium, JUnit' }]);
+});
+
+test('a bracketed gloss does not make a term look missing', () => {
+  const unused = skillsNotOnThePage(
+    { skills: [{ category: 'Tools', items: 'GitHub Actions (CI/CD), Docker' }] },
+    { skills: [{ category: 'Tooling', items: 'GitHub Actions, Docker' }] },
+  );
+  assert.deepEqual(unused, []);
+});
+
+test('no profile and no page is not an error', () => {
+  assert.deepEqual(skillsNotOnThePage(null, null), []);
+  assert.deepEqual(skillsNotOnThePage({ skills: [] }, { skills: [] }), []);
+  // A heading with nothing under it is not a group anybody can use.
+  assert.deepEqual(skillsNotOnThePage({ skills: [{ category: 'Empty', items: '' }] }, null), []);
 });

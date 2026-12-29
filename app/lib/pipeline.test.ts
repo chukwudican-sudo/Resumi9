@@ -142,7 +142,7 @@ async function run(person: Person, posting: string) {
     measure: measurePages,
     affords: () => true,
   });
-  return { guarded, fitted, target: pageTarget(rules) };
+  return { guarded, fitted, target: pageTarget(rules), before: await measurePages(guarded.structure) };
 }
 
 const named = (section: 'experience' | 'projects' | 'education', e: unknown): string =>
@@ -180,6 +180,37 @@ for (const { person, role, posting } of matrix) {
       assert.ok(
         fitted.warnings.some((w) => /page/i.test(w)),
         'over the limit and said nothing about it',
+      );
+    }
+  });
+
+  test(`${where}: a rule it cannot meet still gets the shortest resume there is`, async () => {
+    /*
+     * The law six real resumes broke, and the reason this suite grew a ninth
+     * profile.
+     *
+     * When the target was out of reach the fitter put every cut back and
+     * saved the resume at its FULL length — so a one-page rule produced three
+     * pages while a two-page version sat measured in a local variable. The
+     * person was handed the longest of the resumes the app had in its hand,
+     * and told the rule could not be met.
+     *
+     * Either it fits, or what saves is strictly shorter than what came in. The
+     * one case that is neither is a resume nothing could shorten at all, and
+     * there the content has to come back untouched — paying bullets for no
+     * page is the thing the all-or-nothing rule was right about.
+     */
+    const { fitted, target, before } = await run(person, posting);
+    if (fitted.pages === null || fitted.pages <= target) return;
+
+    assert.ok(fitted.pages <= before, `saved ${fitted.pages} pages from a ${before}-page resume`);
+    if (fitted.pages === before) {
+      assert.deepEqual(fitted.log, [], 'nothing was shortened, so nothing may claim to have been');
+      assert.deepEqual(fitted.dropped, [], 'and nothing was dropped for no page');
+    } else {
+      assert.ok(
+        fitted.warnings.some((w) => /came down from/.test(w)),
+        'it came down and the warning does not say so',
       );
     }
   });

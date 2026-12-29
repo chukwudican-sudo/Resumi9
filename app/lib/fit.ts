@@ -1,4 +1,4 @@
-import { namesEntry, splitTerms } from './names';
+import { categoryTerms, namesEntry, splitTerms } from './names';
 import { missingPins, pinnedOverLine, type Pin } from './pins';
 import type { CutTarget } from './provenance';
 import { patternFor, waysOfWriting } from './requirementMatch';
@@ -287,6 +287,14 @@ function usableCuts(
   structure: ResumeStructure,
   targets: CutTarget[],
   posting = '',
+  /**
+   * The fewest bullets this pass may leave under an entry.
+   *
+   * `MIN_BULLETS` for every ordinary fit. One only when `fitToPages` has
+   * already measured that the page rule cannot be met any other way — see the
+   * escalation there for why that is a last resort rather than a setting.
+   */
+  minBullets: number = MIN_BULLETS,
 ): { cuts: ResolvedCut[]; ranked: number } {
   // Working copies, so the simulation can spend bullets as it goes and know
   // what each entry has left by the time a later cut asks.
@@ -363,7 +371,7 @@ function usableCuts(
         // An entry is never trimmed below the floor. An entry that arrived with
         // fewer is left exactly as it is — the floor stops trimming, it does
         // not pad.
-        if (list.length <= MIN_BULLETS) continue;
+        if (list.length <= minBullets) continue;
         const at = list.indexOf(text);
         if (at === -1) continue;
         list.splice(at, 1);
@@ -461,7 +469,7 @@ function usableCuts(
   for (const section of SECTIONS) {
     for (const i of weakestFirst(section)) {
       const list = remaining[section][i];
-      while (list.length > MIN_BULLETS) {
+      while (list.length > minBullets) {
         usable.push({ section, index: i, text: list[list.length - 1] });
         list.pop();
       }
@@ -574,12 +582,33 @@ function weakestLines(
   return (structure.skills ?? [])
     .map((group, i) => {
       const items = splitTerms(String(group?.items ?? ''));
-      // The category name counts too: a line headed "AI & Data" on a posting
-      // that says AI all the way through is relevant whatever its items are.
-      const wanted = [group?.category ?? '', ...items].filter((t) => t.trim());
-      const answers = posting.trim()
-        ? wanted.filter((term) => waysOfWriting(term).some((way) => patternFor(way).test(posting))).length
-        : 0;
+      /*
+       * The category counts too, and as the things it is a category OF.
+       *
+       * A line headed "AI & Data" on a posting that says AI all the way
+       * through is relevant whatever its items are — that much was already
+       * here. What was not is that the heading went in as a single term, so
+       * it only ever matched a posting that spelled the heading out. None do.
+       * "Testing & QA" against a posting saying "software testing" and
+       * "quality assurance" scored nothing, and the line a QA employer most
+       * wanted to see was the first one off the page. See categoryTerms.
+       */
+      const mentions = (term: string) =>
+        term.trim() !== '' && waysOfWriting(term).some((way) => patternFor(way).test(posting));
+      /*
+       * The heading is worth one, however many words it has.
+       *
+       * Counted per word it quietly outweighed the items: "AI & Data" scores
+       * two on any posting that says AI and says data, which is most of them,
+       * while a line whose heading is one word can never score more than one
+       * the same way. On a real posting that named no tool at all, a 50-item
+       * AI & Data line matching NONE of its items outranked an 8-item
+       * Languages line on those two free points. The heading says what the
+       * line is about and that is worth something; it is not worth more than
+       * an employer naming an actual tool.
+       */
+      const heading = posting.trim() && categoryTerms(String(group?.category ?? '')).some(mentions) ? 1 : 0;
+      const answers = posting.trim() ? heading + items.filter(mentions).length : 0;
       return { i, answers, name: group?.category || 'a skills line' };
     })
     // Fewest answers first; ties broken by position, so the lines a person put
@@ -789,10 +818,14 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
 
   const all = usableCuts(structure, opts.cuts, opts.posting ?? '');
   const ranked = all.ranked;
-  // Cuts that would spend a pin, taken off the table before anything is
-  // measured. Each is judged on its own, which is exact for every pin naming
-  // one thing in one place; the search below re-checks the set it settles on.
-  const cuts = pinned.length ? all.cuts.filter((cut) => !breaks(applyCuts(structure, [cut])).length) : all.cuts;
+  /*
+   * Cuts that would spend a pin, taken off the table before anything is
+   * measured. Each is judged on its own, which is exact for every pin naming
+   * one thing in one place; the search below re-checks the set it settles on.
+   */
+  const spendable = (list: ResolvedCut[]) =>
+    pinned.length ? list.filter((cut) => !breaks(applyCuts(structure, [cut])).length) : list;
+  const cuts = spendable(all.cuts);
   if (!cuts.length) {
     return {
       ...unchanged,
@@ -805,10 +838,22 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
     };
   }
 
-  // Everything the ranking offers. If even this does not fit, no prefix of it
-  // will, and the person keeps their full resume rather than a shortened one
-  // that still breaks the rule.
-  if (!opts.affords()) return { ...unchanged, pages };
+  /*
+   * Out of budget before a single candidate was tried — and said so.
+   *
+   * This returned the over-length resume with an empty warnings array, so a
+   * tailor that ran out of clock saved a three-page resume against a one-page
+   * rule and reported nothing at all. The length is known here; the only
+   * unknown is whether cutting would have helped. Say exactly that.
+   */
+  if (!opts.affords()) {
+    return {
+      ...unchanged,
+      pages,
+      warnings: [`${tooLong} There was not enough time left to work out what could come off, so nothing was cut.`],
+    };
+  }
+
   /*
    * Measured, unless it spends a pin — in which case it did not fit.
    *
@@ -822,46 +867,125 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
   const measureKeeping = async (candidate: ResumeStructure) =>
     breaks(candidate).length ? null : opts.measure(candidate);
 
-  const most = applyCuts(structure, cuts);
-  const mostPages = await measureKeeping(most);
-  if (mostPages === null || mostPages > opts.target) {
+  /** Every cut a list offers, taken at once and measured. Null if unmeasurable. */
+  const takeAll = async (list: ResolvedCut[]) => {
+    const most = applyCuts(structure, list);
+    const measured = await measureKeeping(most);
+    return measured === null ? null : { structure: most, pages: measured, cuts: list };
+  };
+
+  // Everything the ranking offers. If even this does not fit, no prefix of it
+  // will, and the search below has nothing to walk back from.
+  let attempt = await takeAll(cuts);
+
+  /*
+   * The bullet floor, relaxed — and only once the page rule is unreachable
+   * any other way.
+   *
+   * `MIN_BULLETS` is two because a page where every role is one line teaches
+   * a reader less than a shorter page with real detail on the roles that
+   * stayed. That argument is sound and it is not the question here. The
+   * question here is what to do when two bullets an entry cannot be had: the
+   * floors are reached, the page rule is still broken, and the choice is
+   * between a thin page and a wrong one.
+   *
+   * Measured on a real profile, and this is the whole reason this branch
+   * exists. Three jobs, two projects, five skills lines — the app's own
+   * floors, nothing left to drop — compiles to TWO pages at two bullets an
+   * entry and to ONE at one bullet. So one page was reachable the entire
+   * time, and the fitter instead reported a rule it could not meet and saved
+   * the full three pages. `MIN_JOBS` took the blame for that and was never
+   * the binding constraint; this was.
+   *
+   * Adopted only if it genuinely buys a page, so a profile that is simply too
+   * long does not also arrive stripped to one line an entry for nothing.
+   */
+  let thinned = false;
+  if ((attempt === null || attempt.pages > opts.target) && opts.affords()) {
+    const deep = spendable(usableCuts(structure, opts.cuts, opts.posting ?? '', 1).cuts);
+    if (deep.length > cuts.length) {
+      const deeper = await takeAll(deep);
+      if (deeper && (attempt === null || deeper.pages < attempt.pages)) {
+        attempt = deeper;
+        thinned = true;
+      }
+    }
+  }
+
+  /*
+   * Whether the pins are actually why this does not fit.
+   *
+   * They were assumed to be, and the assumption was wrong on every resume it
+   * fired on. The message read "You asked to keep Aegon and Droady — they are
+   * kept, so the page rule is the one that gives" on six real three-page
+   * resumes; replaying the same fit with the pins removed produced the same
+   * page count every time. The pins cost cuts, which is why the branch was
+   * taken, and cost no PAGE, which is what the sentence claimed.
+   *
+   * So it is measured rather than inferred: take everything including what the
+   * pins protect, and ask whether THAT would have met the rule. Only then did
+   * the promise cost the page. Unmeasurable or unaffordable means not blamed —
+   * a sentence naming what somebody asked to keep is one they will act on, and
+   * it has to be true before it is useful.
+   */
+  const pinsDecide = async (): Promise<boolean> => {
+    if (!pinned.length || all.cuts.length === cuts.length || !opts.affords()) return false;
+    const freed = await opts.measure(applyCuts(structure, all.cuts));
+    return freed !== null && freed <= opts.target;
+  };
+
+  /*
+   * Cuts count only if they buy a page.
+   *
+   * The rule used to be stricter than that — cuts counted only if they reached
+   * the TARGET — and the reasoning was right about the case it was written
+   * for: a resume that lost ten bullets and is still two pages is worse than
+   * the one it started as, because the person gave up ten sentences and got
+   * nothing for them. What it got wrong is that "nothing" was never checked.
+   * Against a one-page rule, a three-page resume that cuts down to two was
+   * thrown away and the three-page original saved in its place — the person
+   * gave up nothing and got nothing, and was handed the longest of the three
+   * resumes the app had in its hand.
+   *
+   * A page is the thing being asked for, so a page is what makes a cut worth
+   * taking. Reaching the target is better and is still what the search below
+   * aims at; coming down two pages to one over is no longer discarded for
+   * failing to be perfect.
+   */
+  if (attempt === null || attempt.pages >= pages) {
+    const blamePins = await pinsDecide();
     return {
       ...unchanged,
       pages,
-      /*
-       * Everything the app is allowed to cut, and it still does not fit.
-       *
-       * The full resume is kept rather than a shortened one that breaks the
-       * rule anyway — and the message says what to do about it, because
-       * "nothing was cut" left somebody staring at a rule their resume cannot
-       * meet with no idea what to try next.
-       */
-      /*
-       * Two different sentences, because there are two different situations
-       * and only one of them is the person's problem to solve. Pinned content
-       * that will not fit is the app keeping a promise — it says which promise
-       * and that the rule is what gave, rather than sending them off to take
-       * something off a resume they already told it what to keep on.
-       */
       warnings: [
-        pinned.length
+        blamePins
           ? `${tooLong} ${pinnedOverLine(pinned, pages, opts.target)}`
-          : `${tooLong} Even cutting everything least relevant to this posting, it will not fit — there is too much on it. Two pages, or take something off yourself.`,
+          : `${tooLong} Even cutting everything least relevant to this posting, it will not fit — there is too much on it. ` +
+            `Allow ${pagesWord(pages)}, or take something off yourself.`,
       ],
     };
   }
 
-  // Now walk it back. Fewer cuts is always better, and the answer is known to
-  // exist, so whatever budget is left goes on finding a smaller one.
-  let best = { structure: most, pages: mostPages, cuts };
+  /*
+   * Now walk it back. Fewer cuts is always better, and an answer is known to
+   * exist, so whatever budget is left goes on finding a smaller one.
+   *
+   * Aimed at whichever is longer, the rule or the best length actually
+   * reachable. Aiming only at the rule made every trial fail whenever the rule
+   * was out of reach, so the walk-back spent its whole budget proving what the
+   * attempt above had already established and kept the maximal cut — the most
+   * content anybody could lose for that page count.
+   */
+  const goal = Math.max(opts.target, attempt.pages);
+  let best = attempt;
   let lo = 1;
-  let hi = cuts.length - 1;
+  let hi = attempt.cuts.length - 1;
   while (lo <= hi && opts.affords()) {
     const mid = Math.floor((lo + hi) / 2);
-    const taken = cuts.slice(0, mid);
+    const taken = attempt.cuts.slice(0, mid);
     const trial = applyCuts(structure, taken);
     const measured = await measureKeeping(trial);
-    if (measured !== null && measured <= opts.target) {
+    if (measured !== null && measured <= goal) {
       best = { structure: trial, pages: measured, cuts: taken };
       hi = mid - 1;
     } else {
@@ -888,11 +1012,55 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
     );
   }
 
+  /*
+   * Shorter, and still not short enough — said plainly, once.
+   *
+   * The length quoted is the length that got SAVED, not the length it started
+   * at. "This runs to 3 pages" on a resume the person is looking at as two is
+   * the app describing a document it threw away.
+   */
+  const short: string[] = [];
+  if (best.pages > opts.target) {
+    const came = `This came down from ${pagesWord(pages)} to ${pagesWord(best.pages)}, and ${limitPhrase(
+      opts.target,
+      opts.targetIsTheirs ?? false,
+    )}.`;
+    const why = (await pinsDecide())
+      ? pinnedOverLine(pinned, best.pages, opts.target)
+      : `Everything least relevant to this posting is already off, so ${pagesWord(best.pages)} is the shortest it reaches ` +
+        'without taking out something you have not asked to lose.';
+    short.push(`${came} ${why}`);
+  }
+
+  /*
+   * Said when the bullet floor had to give, because it is the person's to
+   * disagree with. Thin entries are a real cost and they chose the page rule
+   * without knowing it would be charged this way.
+   */
+  /*
+   * Read off the resume that is being SAVED, not off which cut list was used.
+   *
+   * `thinned` only says the relaxed list was the one that fitted. The
+   * walk-back then looks for the fewest of its cuts that still reach the page,
+   * and a short enough prefix may not take any entry down to one bullet at
+   * all — so keying the sentence on the list would have the app announcing a
+   * cost it had not charged. Exactly the kind of claim this change is for.
+   */
+  const thinLog =
+    thinned &&
+    [...(best.structure.experience ?? []), ...(best.structure.projects ?? [])].some(
+      (entry) => (entry.bullets ?? []).length === 1,
+    )
+      ? [
+          `Some entries are down to a single bullet: ${pagesWord(opts.target)} could not be reached with two on each.`,
+        ]
+      : [];
+
   return {
     structure: best.structure,
     pages: best.pages,
-    log: [...capLog, ...describe(best.cuts, opts.target)],
-    warnings: [],
+    log: [...capLog, ...thinLog, ...describe(best.cuts, opts.target)],
+    warnings: short,
     // Read off the ORIGINAL structure, by the position each cut recorded, so
     // what is kept is the entry as the reader would have seen it.
     // Entries only. A skills line is not something anybody asks to have put

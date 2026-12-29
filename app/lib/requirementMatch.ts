@@ -60,9 +60,36 @@ const ALIASES: Record<string, string[]> = {
   gcp: ['google cloud'],
   'google cloud': ['gcp'],
   kubernetes: ['k8s'],
+  k8s: ['kubernetes'],
   'ci/cd': ['ci cd', 'continuous integration'],
   rest: ['restful'],
   'rest api': ['restful'],
+  /*
+   * Spellings of the same product, and acronyms of the same phrase.
+   *
+   * Every one of these was a gap reported on the insights page while the
+   * profile said the same thing the other way round: React against "Reactjs",
+   * SDLC against "software development life cycle", VS Code against "Vscode".
+   * They are the same thing written differently — never a neighbouring skill,
+   * which is the line this table does not cross. PyTorch still does not
+   * satisfy a posting asking for deep learning.
+   */
+  react: ['reactjs', 'react.js'],
+  reactjs: ['react'],
+  'react.js': ['react'],
+  vue: ['vuejs', 'vue.js'],
+  vuejs: ['vue'],
+  'vue.js': ['vue'],
+  'vs code': ['vscode', 'visual studio code'],
+  vscode: ['vs code', 'visual studio code'],
+  'visual studio code': ['vs code', 'vscode'],
+  sdlc: ['software development life cycle', 'software development lifecycle'],
+  'software development life cycle': ['sdlc'],
+  'software development lifecycle': ['sdlc'],
+  qa: ['quality assurance'],
+  'quality assurance': ['qa'],
+  azure: ['microsoft azure'],
+  'microsoft azure': ['azure'],
 };
 
 export function matchRequirements(
@@ -191,4 +218,55 @@ export function patternFor(way: string): RegExp {
   // two-letter terms, where an s makes a different word ("C" and "CS").
   const plural = way.length >= 3 && /[a-z]$/.test(way) && !way.endsWith('s') ? 's?' : '';
   return new RegExp(`(?<![a-z0-9+#])${body}${plural}(?![a-z0-9+#])`, 'i');
+}
+
+/**
+ * The gaps that survive a look at everything the person has said, merged.
+ *
+ * Pulled out of the query so it can be tested without a database — the three
+ * bugs it fixes were all invisible in SQL and all visible on screen:
+ *
+ *   - The gap list was filtered with `haystack.includes(requirement)`, a bare
+ *     substring test, while every other screen in the app used `waysOfWriting`
+ *     and `patternFor`. So "Nodejs" was a gap over a profile saying "Node.js",
+ *     and "Microsoft Excel" was a gap over a profile saying "Excel" — the
+ *     substring test only works in one direction and that is the other one.
+ *   - Demand is counted per spelling, so "Azure" and "Microsoft Azure" arrived
+ *     as two rows with the postings split between them. On screen that is one
+ *     gap listed twice, each understating itself.
+ *   - Nothing read the person's skills section at all; that half is the
+ *     haystack the caller builds, not this.
+ *
+ * Measured on a real account: 303 gaps became 292, with nodejs, reactjs,
+ * "software development life cycle" and vscode gone, and Azure and GCP each
+ * one row at the right demand.
+ */
+export function narrowGaps<T extends { requirement: string; demand: number }>(
+  rows: readonly T[],
+  haystack: string,
+): { requirement: string; demand: number }[] {
+  const merged = new Map<string, { requirement: string; demand: number }>();
+  for (const row of rows) {
+    const ways = waysOfWriting(row.requirement);
+    if (ways.some((way) => patternFor(way).test(haystack))) continue;
+    /*
+     * Keyed on the first of a term's known spellings, so every spelling of
+     * one thing lands on one key whichever of them the posting used.
+     */
+    const key = [...ways].sort()[0] ?? row.requirement.toLowerCase();
+    const held = merged.get(key);
+    if (!held) {
+      merged.set(key, { requirement: row.requirement, demand: row.demand });
+      continue;
+    }
+    // The fuller spelling makes the better label: "Google Cloud" over "GCP".
+    if (row.requirement.length > held.requirement.length) held.requirement = row.requirement;
+    /*
+     * The larger of the two, never the sum. Both rows may be counting the same
+     * posting, and a gap claiming more postings than exist is a worse error
+     * than one claiming too few.
+     */
+    held.demand = Math.max(held.demand, row.demand);
+  }
+  return [...merged.values()].sort((a, b) => b.demand - a.demand);
 }

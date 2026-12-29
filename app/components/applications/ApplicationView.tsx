@@ -59,6 +59,61 @@ interface Props {
   versions: ResumeVersion[];
 }
 
+/** A question the app asked, waiting for an answer. */
+export interface Asking {
+  instruction: string;
+  question: string;
+}
+
+/**
+ * What an instruction request actually says, given what is on screen.
+ *
+ * Pulled out of the component so it can be tested without a browser. Three
+ * shapes go to the same route and the difference between them is not cosmetic:
+ * an answer reaches the model carrying the question it answers, a plain
+ * instruction may take the free page-fit path, and a wide re-run is a fresh
+ * edit rather than a change to the version already saved.
+ */
+export function instructBody(at: {
+  /** The same request, asked again without the scope. */
+  again?: { instruction: string; wholeResume: true };
+  /** A question outstanding, if there is one. */
+  asking?: Asking | null;
+  /** What is in the box, trimmed. */
+  typed: string;
+  /** Whether what is in the box was put there by the app, not typed. */
+  prefilled: boolean;
+}): Record<string, unknown> {
+  if (at.again) return { instruction: at.again.instruction, wholeResume: true };
+  /*
+   * A sentence the APP put in the box is never an answer to a question.
+   *
+   * `asking` survives a failed request on purpose, so a genuine answer can be
+   * retried without retyping it. The fix button under a page warning prefills
+   * the box with the app's own sentence — so pressing it while a question was
+   * outstanding sent "Cut it down to 1 page" as the ANSWER to something else.
+   * That takes it to the model instead of the free page-fit path and comes
+   * back as an edit nobody asked for.
+   */
+  if (at.asking && !at.prefilled) {
+    return { instruction: at.asking.instruction, question: at.asking.question, answer: at.typed };
+  }
+  return { instruction: at.typed };
+}
+
+/**
+ * What "Apply to the whole resume" sends.
+ *
+ * It sent the held instruction unconditionally, so somebody who read "kept X
+ * as it was", reworded their sentence in the box and pressed the link got the
+ * OLD sentence applied widely — the rewording discarded without a word, and an
+ * edit spent to find out. An empty box still means "the one you just held,
+ * everywhere", which is what the link says it does.
+ */
+export function wideInstruction(typed: string, held: { instruction: string }): string {
+  return typed.trim() || held.instruction;
+}
+
 export default function ApplicationView({ applicationId, isLatest, startTailor, editsSinceTailor, requirementMatch, ruleResults, status, posting, resume, versions }: Props) {
   const router = useRouter();
   const ask = useConfirm();
@@ -154,13 +209,7 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
         headers: { 'Content-Type': 'application/json' },
         // Answering carries the question and the instruction it was about, so
         // the answer is read against what it answers rather than on its own.
-        body: JSON.stringify(
-          again
-            ? { instruction: again.instruction, wholeResume: true }
-            : asking
-              ? { instruction: asking.instruction, question: asking.question, answer: typed }
-              : { instruction: typed },
-        ),
+        body: JSON.stringify(instructBody({ again, asking, typed, prefilled: wasPrefilled })),
       });
       const data = await response.json();
       if (!response.ok) {
@@ -977,7 +1026,9 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
                       instruction named something narrower.{' '}
                       <button
                         type="button"
-                        onClick={() => applyInstruction({ instruction: held.instruction, wholeResume: true })}
+                        onClick={() =>
+                          applyInstruction({ instruction: wideInstruction(instruction, held), wholeResume: true })
+                        }
                         disabled={busy}
                         className="font-medium text-accent underline decoration-dotted underline-offset-2 transition hover:text-accent-hover disabled:pointer-events-none disabled:text-ink-ghost"
                       >
