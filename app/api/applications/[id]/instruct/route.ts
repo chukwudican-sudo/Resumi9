@@ -3,7 +3,9 @@ import Anthropic from '@anthropic-ai/sdk';
 import { NoToolUseError, REQUEST_BUDGET_MS, TruncatedError, callClaude } from '../../../../lib/anthropic';
 import { EDIT_LICENCE, TAILOR_INVARIANT, buildUserContext } from '../../../../lib/systemPrompt';
 import { readInstruction } from '../../../../lib/asked';
-import { pinEntry, readPins, samePin, type Pin } from '../../../../lib/pins';
+import { pinEntry, presencePins, readPins, samePin, withSkillEdits, type Pin } from '../../../../lib/pins';
+import { skillChanges } from '../../../../lib/skillsFor';
+import { effectivePageLimit, skillsCap } from '../../../../lib/preferences';
 import { aboutWhatSurvived, asLines, entryNames, withRulesQuoted, withoutOrderTalk } from '../../../../lib/changeLog';
 import { tidyQuestion } from '../../../../lib/question';
 import { gapsAfterEdit, rescore } from '../../../../lib/requirementMatch';
@@ -16,7 +18,7 @@ import { planSections, withSectionMoved } from '../../../../lib/sections';
 import { renderResumeLatex } from '../../../../lib/latexEngine';
 import { compileWithMeta } from '../../../../server/pdf';
 import { COMPILE_ESTIMATE_MS, affords } from '../../../../lib/budget';
-import { limitPhrase, pageLimit, type RuleCheck } from '../../../../lib/rules';
+import { limitPhrase, type RuleCheck } from '../../../../lib/rules';
 import { faultOf, sanitise, type Stage } from '../../../../lib/failures';
 import { frozenLine, onlyWhereAsked, readScope } from '../../../../lib/scope';
 import { surfaceRepairs, validateTailored, withoutUndoneClaims } from '../../../../lib/tailorGuard';
@@ -24,6 +26,7 @@ import type { ResumeStructure } from '../../../../lib/types';
 import { requireUserId } from '../../../../server/auth';
 import {
   readPageChoice,
+  readPreferencesFor,
   beginAttempt,
   countInstructedSince,
   endAttempt,
@@ -122,7 +125,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
    */
   const wholeResume = body.wholeResume === true || body.scope === 'all';
 
-  const [record, current, rules, user, spent, supporting, profile, pageChoice] = await Promise.all([
+  const [record, current, rules, user, spent, supporting, profile, pageChoice, prefs] = await Promise.all([
     getApplication(userId, params.id),
     getLatestResume(userId, params.id),
     getActiveRules(userId),
@@ -146,6 +149,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
      * drizzle table, and this survives the migration not being applied yet.
      */
     readPageChoice(userId),
+    // Page length and the skills cap, as they set them. `{}` until they do.
+    readPreferencesFor(userId),
   ]);
 
   if (!record) return errorResponse({ type: 'generic', message: 'Application not found.' }, 404);
@@ -184,7 +189,14 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   const profileStructure = (profile?.resumeStructure ?? null) as ResumeStructure | null;
   const posting = record.posting;
   /** Their page limit, and whether a rule of theirs actually set it. */
-  const limit = () => pageLimit(rules.map((r) => ({ id: r.id, text: r.text, check: (r.check as RuleCheck) ?? null })));
+  /*
+   * Settings decide page length; a rule only until they have chosen there.
+   * See lib/preferences.ts. The skills cap is theirs the same way.
+   */
+  const limit = () =>
+    effectivePageLimit(prefs, rules.map((r) => ({ id: r.id, text: r.text, check: (r.check as RuleCheck) ?? null })));
+  const limitFrom = () => (limit().source === 'setting' ? ('setting' as const) : ('rule' as const));
+  const cap = skillsCap(prefs);
 
   /** The posting as one string, for everything that scores relevance against it. */
   const postingText = [posting?.description ?? '', ((posting?.requirements as string[]) ?? []).join(' ')].join(' \n ');
@@ -320,10 +332,12 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const fitted = await fitToPages(restored, {
       target: limit().target,
       targetIsTheirs: limit().theirs,
+      targetFrom: limitFrom(),
+      maxSkillLines: cap.lines,
       thinToFit: pageChoice === null ? undefined : pageChoice === 'thin',
       cuts: [],
       posting: postingText,
-      pinned: pins,
+      pinned: presencePins(pins),
       measure: async (candidate: ResumeStructure) => {
         try {
           return (await compileWithMeta(renderResumeLatex(candidate))).pages;
@@ -436,7 +450,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       targetIsTheirs: true,
       cuts: [],
       posting: postingText,
-      pinned: pins,
+      pinned: presencePins(pins),
       measure: async (candidate: ResumeStructure) => {
         try {
           return (await compileWithMeta(renderResumeLatex(candidate))).pages;
@@ -895,9 +909,11 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       ? await fitToPages(edited, {
           target,
           targetIsTheirs,
+          targetFrom: limitFrom(),
+          maxSkillLines: cap.lines,
           cuts: [],
           posting: postingText,
-          pinned: alsoPinned(restore.entries.map((e) => pinEntry(e.section, e.name))),
+          pinned: presencePins(alsoPinned(restore.entries.map((e) => pinEntry(e.section, e.name)))),
           measure,
           affords: () => affords(deadline, COMPILE_ESTIMATE_MS),
         })
@@ -937,7 +953,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       .map((g) => String(g?.category ?? '').trim())
       .filter((category) => category && !before.has(category.toLowerCase()))
       .map((category) => ({ place: 'skills' as const, text: category, label: category }));
-    const capped = refit ? null : cappedSkills(refitted, postingText, [...pins, ...justAdded]);
+    const capped = refit ? null : cappedSkills(refitted, postingText, presencePins([...pins, ...justAdded]), cap.lines);
     const fitted = capped?.structure ?? refitted;
     const pages = refit ? refit.pages : affords(deadline, COMPILE_ESTIMATE_MS) ? await measure(edited) : null;
     /*
@@ -950,7 +966,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       pages !== null && pages > target
         ? [
             `This now runs to ${pages === 1 ? 'one page' : `${pages} pages`} and ` +
-              `${limitPhrase(target, targetIsTheirs)}. Nothing was taken off to get under it — an edit ` +
+              `${limitPhrase(target, targetIsTheirs, limitFrom())}. Nothing was taken off to get under it — an edit ` +
               'changes what you asked about and leaves the rest alone. Tailor again to fit it, or say what should go.',
           ]
         : [];
@@ -1102,7 +1118,22 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
        * something else is handled here rather than in the restore-only branch
        * above.
        */
-      pins: restore ? alsoPinned([...readPins(instruction, structure), ...restore.entries.map((e) => pinEntry(e.section, e.name))]) : pins,
+      /*
+       * And what this edit did to the skills, kept with the application.
+       *
+       * A tailor now picks skills from the profile itself, so an edit made here
+       * — add Jira, take Python off, lead with Go — would be undone by the next
+       * tailor unless it is written down where the tailor reads. Taken from
+       * what actually changed on the saved page rather than parsed out of the
+       * sentence: the page is the thing they saw and approved, and the scope
+       * hold has already put back anything the edit was not asked to touch.
+       */
+      pins: withSkillEdits(
+        restore ? alsoPinned([...readPins(instruction, structure), ...restore.entries.map((e) => pinEntry(e.section, e.name))]) : pins,
+        // Against `edited`, not `fitted`: the cap trims after this, and what
+        // the app trims is not something the person asked for.
+        skillChanges(structure.skills ?? [], edited.skills ?? [], instruction),
+      ),
       mode: 'instructed',
     });
 

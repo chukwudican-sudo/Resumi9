@@ -4,7 +4,7 @@ import type { Step } from '../components/Stages';
  * What each long operation is doing, in the order it does it.
  *
  * Drawn from what the code actually does rather than invented to fill time —
- * `runPolish` really does proofread, group skills, order sections and rebuild;
+ * `runPolish` really does proofread, order sections and rebuild;
  * the tailor route really does polish a stale profile, call the model, run the
  * guard and save a version.
  *
@@ -30,8 +30,10 @@ export const IMPORT_STEPS: Step[] = [
 /** The editorial pass: two model calls in parallel, then the writes. */
 export const POLISH_STEPS: Step[] = [
   { label: 'Checking your spelling', past: 'Checked your spelling', ms: 5_000 },
-  { label: 'Grouping your skills', past: 'Grouped your skills', ms: 7_000 },
-  { label: 'Putting your sections in order', past: 'Put your sections in order', ms: 3_000 },
+  // "Grouping your skills" was a step here. The pass no longer touches their
+  // skills at all — see polishProfile.ts — and a line claiming work that does
+  // not happen is the thing this file exists to avoid.
+  { label: 'Putting your sections in order', past: 'Put your sections in order', ms: 8_000 },
   { label: 'Rebuilding your resume', past: 'Rebuilt your resume', ms: 2_500 },
 ];
 

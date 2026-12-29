@@ -360,4 +360,80 @@ export const PEOPLE: readonly Person[] = [
       { role: 'Backend Developer (Intern)', text: 'Backend internship in Python and Go. You will work on data ingestion pipelines behind a REST API with PostgreSQL, and ship through Docker and GitHub Actions. We care about query performance and about services that fail loudly rather than quietly.' },
     ],
   },
+
+  {
+    name: 'huge-skills',
+    tests: 'a skills section of 140 terms, with assistants, filler and the same thing spelled three ways',
+    /*
+     * Shaped like the profile that printed 105 skill terms on a trade desk
+     * support posting. Across 27 real profiles the median is 21 terms and the
+     * largest is 155; across the eight fixtures before this one the largest was
+     * 24, so no test could ever see a skills section that was too long.
+     *
+     * It carries what the real ones carry: AI assistants listed as skills,
+     * the office suite four ways, operating systems, soft skills, and spellings
+     * of one thing side by side — the things a recruiter reads as padding.
+     */
+    profile: {
+      name: 'Morgan Achebe',
+      contact: { email: 'm@example.com', phone: '555-0190' },
+      education: [
+        { school: 'University of Toronto', location: 'Toronto, ON', degree: 'BASc Computer Engineering', dates: 'Sep 2022 – Apr 2027 (Expected)', bullets: ['Relevant coursework: Operating Systems, Databases, Machine Learning'] },
+      ],
+      experience: [
+        { title: 'Software Engineering Intern', org: 'Lakeshore Logistics', location: 'Toronto, ON', dates: 'May 2026 – Aug 2026', bullets: ['Built a FastAPI service over PostgreSQL that replaced a nightly batch export with live shipment status', 'Containerised the service with Docker and deployed it on AWS ECS behind a load balancer', 'Wrote pytest coverage for the routing rules the operations team had been checking by hand'] },
+        { title: 'Data Analyst Intern', org: 'Harbourfront Credit Union', location: 'Toronto, ON', dates: 'Sep 2025 – Dec 2025', bullets: ['Rebuilt the monthly member report in SQL and Power BI, cutting it from two days to an hour', 'Automated a reconciliation step in Python and pandas that had been done in Excel by hand'] },
+        { title: 'Teaching Assistant', org: 'University of Toronto', location: 'Toronto, ON', dates: 'Jan 2025 – Apr 2025', bullets: ['Ran weekly labs on data structures for eighty students', 'Marked assignments against a shared rubric and held office hours'] },
+      ],
+      projects: [
+        { name: 'Ledgerlight', tech: 'TypeScript, Next.js, PostgreSQL', dates: '2026', bullets: ['Built a budgeting app with per-category rollups and CSV import', 'Added row-level security so a household can share one ledger'] },
+        { name: 'Docsearch', tech: 'Python, LangChain, pgvector', dates: '2025', bullets: ['Built retrieval over course notes with embeddings in pgvector', 'Measured answer quality against a hand-labelled set of fifty questions'] },
+      ],
+      skills: [
+        { category: 'Languages', items: 'Python, TypeScript, JavaScript, JS, Java, C, C++, C#, Go, Rust, SQL, Bash, Kotlin, Swift, R, MATLAB, HTML, CSS' },
+        { category: 'Frontend & Mobile', items: 'React, React.js, ReactJS, Next.js, Vue, Angular, Tailwind CSS, Redux, Vite, Webpack, React Native, Expo, Flutter, jQuery, Bootstrap, Figma, Storybook, Jest, Cypress, Playwright' },
+        { category: 'Backend & Databases', items: 'Node.js, NodeJS, Express, FastAPI, Django, Flask, Spring Boot, PostgreSQL, Postgres, MySQL, SQLite, MongoDB, Redis, DynamoDB, Firebase, Supabase, Prisma, GraphQL, REST APIs, gRPC, Kafka, RabbitMQ' },
+        { category: 'AI & Data', items: 'PyTorch, TensorFlow, scikit-learn, pandas, NumPy, Jupyter, LangChain, LlamaIndex, RAG, Embeddings, pgvector, Hugging Face, OpenAI API, Claude API, Prompt Engineering, Large Language Models (LLMs), LLMs, ChatGPT, Claude, Claude Code, Cursor, GitHub Copilot, Gemini, Power BI, Tableau, Excel, Data Visualization, Airflow, Spark' },
+        { category: 'Cloud & DevOps', items: 'AWS, Amazon Web Services, Azure, GCP, Google Cloud, Docker, Kubernetes, K8s, Terraform, GitHub Actions, Jenkins, CI/CD, Vercel, Netlify, Cloudflare, Linux, Nginx, Prometheus, Grafana' },
+        { category: 'Tools & Practices', items: 'Git, GitHub, GitLab, Jira, Confluence, Notion, Slack, Postman, VS Code, Visual Studio Code, IntelliJ, Agile, Scrum, Kanban, TDD, Code Review, Technical Documentation, Debugging, Microsoft Office, Microsoft 365, Microsoft Word, PowerPoint, Windows, macOS, Problem solving, Communication, Teamwork, Time management, Leadership, Attention to detail' },
+      ],
+    },
+    rules: [onePage],
+    postings: [
+      { role: 'Trade Desk Support Analyst', text: 'Support analyst on a trading desk. You will triage production issues, write SQL to investigate trade breaks, automate checks in Python, and keep runbooks current. Experience with Excel and Microsoft Office is expected. Strong communication with traders.' },
+      { role: 'Backend Developer (Co-op)', text: 'Backend co-op. Python and FastAPI services over PostgreSQL, deployed with Docker to the cloud. You will write REST APIs and tests, and ship through CI/CD.' },
+    ],
+  },
+
+  {
+    name: 'procurement',
+    tests: 'a non-technical profile whose skills are practices, systems and soft skills',
+    /*
+     * Not a developer, so a posting's words are practices rather than tool
+     * names — and the filler rules matter most here, because soft skills and
+     * the office suite are a large share of what non-technical people list.
+     */
+    profile: {
+      name: 'Imani Okafor',
+      contact: { email: 'i@example.com', phone: '555-0144' },
+      education: [
+        { school: 'York University', location: 'Toronto, ON', degree: 'BCom, Supply Chain Management', dates: 'Sep 2021 – Apr 2025', bullets: ['Relevant coursework: Procurement, Contract Law, Operations Research'] },
+      ],
+      experience: [
+        { title: 'Procurement Analyst', org: 'Northline Health', location: 'Toronto, ON', dates: 'May 2025 – Present', bullets: ['Ran six competitive RFPs for clinical supplies and cut unit cost by eleven percent on the largest', 'Built a supplier scorecard in Excel and Power BI that the category team now reviews monthly', 'Moved purchase approvals into SAP Ariba, ending a paper sign-off that took a week'] },
+        { title: 'Purchasing Assistant', org: 'Bayview Foods', location: 'Mississauga, ON', dates: 'Sep 2023 – Apr 2025', bullets: ['Reconciled purchase orders against invoices and cleared a two-month backlog', 'Kept the approved vendor list current and flagged lapsed insurance certificates'] },
+      ],
+      projects: [],
+      skills: [
+        { category: 'Procurement', items: 'Strategic sourcing, RFP management, Supplier evaluation, Contract negotiation, Spend analysis, Category management, Vendor management, Purchase order management, Cost reduction' },
+        { category: 'Systems', items: 'SAP Ariba, Coupa, Oracle, Excel, Advanced Excel, Power BI, Microsoft Office, Microsoft 365, Microsoft Word, PowerPoint, Outlook, Windows' },
+        { category: 'Strengths', items: 'Problem solving, Communication, Teamwork, Attention to detail, Leadership, Time management, Negotiation, Stakeholder management' },
+      ],
+    },
+    rules: [onePage],
+    postings: [
+      { role: 'Procurement Analyst', text: 'Procurement analyst. Lead strategic sourcing and RFPs, evaluate suppliers, run spend analysis in Excel, and work in SAP Ariba. Stakeholder management across clinical departments.' },
+      { role: 'Buyer', text: 'Buyer for a food distributor. Purchase order management, vendor management and negotiation. Coupa experience is an asset.' },
+    ],
+  },
 ];

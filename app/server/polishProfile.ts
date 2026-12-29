@@ -1,4 +1,4 @@
-import { applyPolish, correctText, polishResume, validateCorrections, type PolishResult } from '../lib/polish';
+import { applyPolish, polishResume, validateCorrections, type PolishResult } from '../lib/polish';
 import { proofread } from '../lib/proofread';
 import { buildResume, entryFromRow } from '../lib/buildResume';
 import { profileStrength } from '../lib/profileStrength';
@@ -6,9 +6,7 @@ import type { ResumeStructure } from '../lib/types';
 import {
   applyCorrectionsToEntries,
   applyCorrectionsToSections,
-  applyCorrectionsToSkillFacts,
   normaliseEmploymentTitles,
-  saveSkillGroups,
   getProfile,
   getResumeInputs,
   getUser,
@@ -56,16 +54,6 @@ export async function runPolish(
 
   polish.corrections = validateCorrections(rawCorrections);
 
-  // The groups were decided from the profile as it was read, before the
-  // spelling fixes existed, so they are corrected here or they carry the typo
-  // straight back into the rows the corrections just cleaned.
-  const groups = polish.skillGroups
-    .map((g) => ({
-      category: correctText(g.category, polish.corrections),
-      items: g.items.map((item) => correctText(item, polish.corrections)).join(', '),
-    }))
-    .filter((g) => g.items.trim());
-
   // Here, and not a line earlier.
   //
   // Everything above is model calls, which change nothing — a pass that fails
@@ -79,13 +67,23 @@ export async function runPolish(
     // Everything the proofreader can now read, it can now also fix. Entries are
     // rows; a summary, a certifications list and a language's level are not.
     applyCorrectionsToSections(userId, polish.corrections),
-    // Writing the groups replaces every skill fact, so correcting them in place
-    // first would be work immediately thrown away — and both touch the same
-    // rows, which is a race rather than a saving. Only when the pass returned
-    // no usable grouping does the correction path still apply.
-    groups.length
-      ? saveSkillGroups(userId, groups)
-      : applyCorrectionsToSkillFacts(userId, polish.corrections),
+    /*
+     * Their skills are not touched. Not regrouped, not renamed, not merged,
+     * not corrected.
+     *
+     * This replaced every skill fact with the pass's own grouping — the delete
+     * in saveSkillGroups takes the lot — so the model's headings became theirs,
+     * two spellings of one tool became one, and anything over three words or
+     * thirty-two characters was judged to be prose and dropped. The Technical
+     * Skills page is the full list and the source of truth, and the person
+     * owns it. What each resume prints from it is decided per posting by
+     * skillsFor, which can leave things off a resume without removing them
+     * from the list.
+     *
+     * Spelling included, and that is a real cost: a skill typed as "Pyhton"
+     * now prints as typed. Correcting it is still an edit to their list, and
+     * the rule is that the app makes none.
+     */
     normaliseEmploymentTitles(userId),
   ]);
 

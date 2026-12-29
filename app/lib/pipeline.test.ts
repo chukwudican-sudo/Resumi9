@@ -4,7 +4,11 @@ import { PEOPLE, type Person } from './fixtures/people';
 import { fitToPages, MAX_SKILL_LINES } from './fit';
 import { validateTailored } from './tailorGuard';
 import { pageTarget, type RuleCheck } from './rules';
-import { pinsFromRules } from './pins';
+import { pinsFromRules, presencePins, skillEdits } from './pins';
+import { backingText, skillsFor } from './skillsFor';
+import { DEFAULT_SKILLS_LINES, DEFAULT_SKILLS_TERMS } from './preferences';
+import { patternFor, waysOfWriting } from './requirementMatch';
+import { withoutAside } from './names';
 import { splitTerms } from './names';
 import type { CutTarget } from './provenance';
 import type { ResumeStructure } from './types';
@@ -134,15 +138,30 @@ async function run(person: Person, posting: string) {
   const guarded = validateTailored(person.profile, asTailored(person.profile, posting), {
     posting,
   });
-  const fitted = await fitToPages(guarded.structure, {
-    target: pageTarget(rules),
-    cuts: rankedCuts(guarded.structure, posting),
+  /*
+   * The skills, chosen the way the tailor route now chooses them: by the app,
+   * from the person's own Technical Skills, up to Resumi's default cap. The
+   * model's skills are set aside, exactly as the route sets them aside.
+   */
+  const rulePins = pinsFromRules(person.rules, person.profile);
+  const choice = skillsFor({
+    groups: person.profile.skills ?? [],
     posting,
-    pinned: pinsFromRules(person.rules, guarded.structure),
+    resumeText: backingText(guarded.structure),
+    cap: { lines: DEFAULT_SKILLS_LINES, terms: DEFAULT_SKILLS_TERMS },
+    keep: skillEdits(rulePins).keep,
+  });
+  const withSkills = { ...guarded.structure, skills: choice.skills };
+  const fitted = await fitToPages(withSkills, {
+    target: pageTarget(rules),
+    cuts: rankedCuts(withSkills, posting),
+    posting,
+    pinned: presencePins(pinsFromRules(person.rules, withSkills)),
+    maxSkillLines: DEFAULT_SKILLS_LINES,
     measure: measurePages,
     affords: () => true,
   });
-  return { guarded, fitted, target: pageTarget(rules), before: await measurePages(guarded.structure) };
+  return { guarded, choice, fitted, target: pageTarget(rules), before: await measurePages(withSkills) };
 }
 
 const named = (section: 'experience' | 'projects' | 'education', e: unknown): string =>
@@ -432,3 +451,51 @@ test('the fixture set covers the shapes the pipeline branches on', () => {
     'somebody with a non-ASCII employer or place',
   );
 });
+
+/*
+ * ---------------------------------------------------------------------------
+ * The skills section, for everybody.
+ *
+ * Measured across 293 real tailored resumes the median printed 46 skill terms
+ * and the worst 140, with AI assistants on nearly half of them. None of the
+ * fixtures before `huge-skills` had more than 24 terms, so none of this could
+ * be seen. These are the rules, stated once and checked on every profile.
+ * ---------------------------------------------------------------------------
+ */
+const ASSISTANT_NAMES = ['ChatGPT', 'Claude', 'Claude Code', 'Cursor', 'GitHub Copilot', 'Copilot', 'Gemini'];
+const FILLER_NAMES = ['Problem solving', 'Microsoft Office', 'Microsoft 365', 'Windows', 'macOS', 'Communication', 'Teamwork'];
+const postingNames = (posting: string, term: string) =>
+  waysOfWriting(withoutAside(term)).some((way) => patternFor(way).test(posting));
+
+for (const { person, role, posting } of matrix) {
+  const where = `${person.name} / ${role}`;
+
+  test(`${where}: the skills section is short, and in their own groups`, async () => {
+    const { fitted } = await run(person, posting);
+    const groups = fitted.structure.skills ?? [];
+    const count = groups.flatMap((g) => splitTerms(g.items ?? '')).length;
+    assert.ok(groups.length <= DEFAULT_SKILLS_LINES, `${groups.length} skills lines`);
+    assert.ok(count <= DEFAULT_SKILLS_TERMS, `${count} skill terms`);
+    const theirs = new Set((person.profile.skills ?? []).map((g) => g.category));
+    for (const g of groups) {
+      assert.ok(theirs.has(g.category), `"${g.category}" is not one of their headings`);
+      assert.ok((g.items ?? '').trim(), `"${g.category}" printed with nothing under it`);
+    }
+  });
+
+  test(`${where}: no AI assistant or filler unless the posting names it`, async () => {
+    const { fitted } = await run(person, posting);
+    const printed = (fitted.structure.skills ?? []).flatMap((g) => splitTerms(g.items ?? ''));
+    for (const term of [...ASSISTANT_NAMES, ...FILLER_NAMES]) {
+      if (printed.includes(term)) {
+        assert.ok(postingNames(posting, term), `${term} printed on a posting that never mentions it`);
+      }
+    }
+  });
+
+  test(`${where}: their profile's skills are exactly as they were`, async () => {
+    const before = JSON.stringify(person.profile.skills ?? []);
+    await run(person, posting);
+    assert.equal(JSON.stringify(person.profile.skills ?? []), before, 'tailoring changed the profile');
+  });
+}

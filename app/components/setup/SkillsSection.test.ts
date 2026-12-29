@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { keepableGroups, savedState, withAddedTerm, type SkillGroup } from './SkillsSection';
+import { earlierDiff, keepableGroups, savedState, withAddedTerm, type SkillGroup } from './SkillsSection';
 
 /**
  * The line under the Save button, and the skill that arrives from Insights.
@@ -83,4 +83,22 @@ test('a skill they already list is not added twice', () => {
 test('an empty term changes nothing', () => {
   assert.equal(withAddedTerm([g('Languages', 'Python')], ''), null);
   assert.equal(withAddedTerm([g('Languages', 'Python')], '   '), null);
+});
+
+test('what a past polish changed is described in the person\'s terms', () => {
+  const before = [
+    g('Programming', 'Python, Uses Python for backend algorithm work, Go'),
+    g('Web', 'React, React.js'),
+  ];
+  const now = [g('Languages', 'Python, Go'), g('Frontend', 'React')];
+  const diff = earlierDiff(before, now);
+  assert.deepEqual(diff.lost.sort(), ['React.js', 'Uses Python for backend algorithm work']);
+  assert.deepEqual(diff.gained, []);
+  assert.deepEqual(diff.headings, ['Programming', 'Web']);
+  assert.deepEqual(diff.newHeadings, ['Languages', 'Frontend']);
+});
+
+test('the same list twice shows no change', () => {
+  const list = [g('Languages', 'Python, Go')];
+  assert.deepEqual(earlierDiff(list, list), { lost: [], gained: [], headings: [], newHeadings: [] });
 });

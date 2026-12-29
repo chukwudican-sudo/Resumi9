@@ -21,9 +21,11 @@ import { aboutWhatSurvived, asLines, entryNames, withRulesQuoted } from '../../.
 import { renderResumeLatex } from '../../../../lib/latexEngine';
 import { compileWithMeta } from '../../../../server/pdf';
 import { fitToPages } from '../../../../lib/fit';
-import { pinsFromRules, type Pin } from '../../../../lib/pins';
+import { pinsFromRules, presencePins, skillEdits, type Pin } from '../../../../lib/pins';
+import { backingText, skillsFor } from '../../../../lib/skillsFor';
+import { effectivePageLimit, skillsCap } from '../../../../lib/preferences';
 import { CLAIM_CHECK_ESTIMATE_MS, COMPILE_ESTIMATE_MS, affords } from '../../../../lib/budget';
-import { pageLimit, type RuleCheck } from '../../../../lib/rules';
+import type { RuleCheck } from '../../../../lib/rules';
 import { faultOf, sanitise, type Stage } from '../../../../lib/failures';
 import {
   getActiveRules,
@@ -34,6 +36,8 @@ import {
   getSupportingFacts,
   attemptInFlight,
   readPageChoice,
+  readPreferencesFor,
+  getSkillGroups,
   beginAttempt,
   endAttempt,
   refundCredit,
@@ -73,7 +77,7 @@ export async function POST(_request: Request, { params }: { params: { id: string
     return errorResponse({ type: 'auth', message: 'Your API key may be invalid or out of credits.' }, 500);
   }
 
-  const [record, profile, rules, user, pageChoice, supporting, lastVersion] = await Promise.all([
+  const [record, profile, rules, user, pageChoice, prefs, skillGroups, supporting, lastVersion] = await Promise.all([
     getApplication(userId, params.id),
     getProfile(userId),
     getActiveRules(userId),
@@ -87,6 +91,12 @@ export async function POST(_request: Request, { params }: { params: { id: string
      * migration not being applied yet.
      */
     readPageChoice(userId),
+    // Page length and the skills cap, as they set them. `{}` until they do,
+    // and until 0015 is applied — which is today's behaviour exactly.
+    readPreferencesFor(userId),
+    // Their Technical Skills, from the facts the page edits. The source of
+    // truth for what a resume may print, and never written to here.
+    getSkillGroups(userId),
     // What they have answered that is not on the resume. Until now these were
     // written and never read: somebody answered three questions about their
     // achievements, paid a credit to re-tailor, and got the same resume back.
@@ -382,7 +392,14 @@ export async function POST(_request: Request, { params }: { params: { id: string
       // wanted it, instead of every omission being reversed on principle.
       posting: [posting?.description ?? '', ((posting?.requirements as string[]) ?? []).join(' ')].join(' \n '),
     });
-    const surfaced = surfaceRepairs(guarded.repairs);
+    /*
+     * The guard's reports about skills are left out, because the skills it
+     * reported on are not the ones that print. The app chooses those below, from
+     * the profile, and says what it chose — a line saying "put back 3 terms the
+     * tailoring dropped" over a section the app then replaced would describe a
+     * page nobody sees.
+     */
+    const surfaced = surfaceRepairs(guarded.repairs.filter((r) => r.kind !== 'skill'));
 
     /*
      * A tailor that restored everything is a failed tailor, not a finished one.
@@ -431,10 +448,45 @@ export async function POST(_request: Request, { params }: { params: { id: string
      * decided against the compiler's own page count, and if spending all of it
      * still does not reach the target then none of it is spent.
      */
-    const limit = pageLimit(rules.map((r) => ({ id: r.id, text: r.text, check: (r.check as RuleCheck) ?? null })));
+    /*
+     * The skills, chosen by the app from their own list.
+     *
+     * The model was told to regroup freely and it did — 46 terms at the
+     * median, 140 at worst, headings the person never wrote, and ChatGPT on
+     * nearly half of them. So what the model returned for skills is set aside
+     * and skillsFor picks: what this posting asks for first, then what this
+     * resume backs up, then their own order, up to their cap, in their own
+     * groups. Their Technical Skills are read, never written.
+     */
+    const cap = skillsCap(prefs);
+    const carried = (lastVersion?.pins as Pin[]) ?? [];
+    const rulePins = pinsFromRules(rules, structure);
+    const edits = skillEdits(carried);
+    const chosenSkills = skillsFor({
+      groups: skillGroups,
+      posting: postingWords,
+      resumeText: backingText(guarded.structure),
+      cap: { lines: cap.lines, terms: cap.terms },
+      // What a rule or the change box asked to keep, whatever the cap says.
+      keep: [...edits.keep, ...skillEdits(rulePins).keep],
+      drop: edits.drop,
+      lead: edits.lead,
+    });
+    const withSkills: ResumeStructure = { ...guarded.structure, skills: chosenSkills.skills };
+
+    /*
+     * Settings decide page length — a rule only until they have chosen there,
+     * and the account page says which is in force. See lib/preferences.ts.
+     */
+    const limit = effectivePageLimit(
+      prefs,
+      rules.map((r) => ({ id: r.id, text: r.text, check: (r.check as RuleCheck) ?? null })),
+    );
     at = 'fit';
-    const fitted = await fitToPages(guarded.structure, {
+    const fitted = await fitToPages(withSkills, {
       target: limit.target,
+      targetFrom: limit.source === 'setting' ? 'setting' : 'rule',
+      maxSkillLines: cap.lines,
       /*
        * Which they would rather have when the limit and the detail on the page
        * cannot both be had. Undefined is somebody who has never been asked, and
@@ -456,10 +508,9 @@ export async function POST(_request: Request, { params }: { params: { id: string
        * and stays with the application: the rule is the standing one, and the
        * exception belongs to the job it was made for.
        */
-      pinned: [
-        ...pinsFromRules(rules, structure),
-        ...((lastVersion?.pins as Pin[]) ?? []).filter((pin) => pin && pin.place && pin.text),
-      ],
+      // Only pins that promise something stays. A skill they asked to keep
+      // OFF is not a promise the fitter keeps — skillsFor already honoured it.
+      pinned: presencePins([...rulePins, ...carried]),
       /*
        * The model's ranking, followed to the sentences that actually survived.
        *
@@ -519,6 +570,7 @@ export async function POST(_request: Request, { params }: { params: { id: string
       log: [
         ...surfaced.log,
         ...honest.log,
+        ...chosenSkills.log,
         ...fitted.log,
         /*
          * Checked against the page that was actually saved, last of all.
@@ -541,7 +593,9 @@ export async function POST(_request: Request, { params }: { params: { id: string
          */
         ...withRulesQuoted(
           aboutWhatSurvived(
-            withoutUndoneClaims(asLines(toolInput.log), guarded.restored),
+            // The model's account of what it did to the skills describes a
+            // section the app replaced, so those lines go.
+            withoutUndoneClaims(asLines(toolInput.log).filter((line) => !/\bskills?\b/i.test(line)), guarded.restored),
             entryNames(fitted.structure),
             fitted.dropped.map((d) => d.name ?? ''),
           ),

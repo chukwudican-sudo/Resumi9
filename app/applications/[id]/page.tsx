@@ -3,7 +3,8 @@ import ApplicationView from '../../components/applications/ApplicationView';
 import type { ApplicationStatus } from '../../components/applications/ApplicationRow';
 import type { ResumeStructure } from '../../lib/types';
 import { requireUserId } from '../../server/auth';
-import { countInstructedSince, getActiveRules, getApplication, getLatestResume, getProfile, getResumeVersion, listResumeVersions } from '../../server/db/repository';
+import { countInstructedSince, getActiveRules, getApplication, getLatestResume, getProfile, getResumeVersion, listResumeVersions, readPreferencesFor } from '../../server/db/repository';
+import { effectivePageLimit, pageLimitWords } from '../../lib/preferences';
 import { runChecks } from '../../lib/ruleCheck';
 import { asLines, storedLines } from '../../lib/changeLog';
 import { postingReadyToTailor } from '../../lib/readiness';
@@ -36,7 +37,7 @@ export default async function ApplicationPage({
   const asked = Number(searchParams?.v);
   const wanted = Number.isFinite(asked) && asked > 0 ? asked : null;
 
-  const [latest, versions, rules, profile, editsSinceTailor] = await Promise.all([
+  const [latest, versions, rules, profile, editsSinceTailor, prefs] = await Promise.all([
     getLatestResume(userId, params.id),
     listResumeVersions(userId, params.id),
     getActiveRules(userId),
@@ -46,6 +47,9 @@ export default async function ApplicationPage({
     // What another tailor would undo. The same count the edit route spends
     // from, so the warning and the allowance can never disagree.
     countInstructedSince(userId, params.id),
+    // Page length is decided in settings once chosen there, and the rule panel
+    // has to know that or it marks resumes against a limit not in force.
+    readPreferencesFor(userId),
   ]);
 
   // An unknown version falls back rather than 404s: a stale link should show
@@ -99,7 +103,16 @@ export default async function ApplicationPage({
               // every version made before it was measured, and on any tailor
               // that ran short of budget — a page rule then reads as guidance,
               // never as a failure somebody cannot account for.
-              { pages: viewed.pageCount },
+              {
+                pages: viewed.pageCount,
+                pageSetting: (() => {
+                  const limit = effectivePageLimit(
+                    prefs,
+                    rules.map((r) => ({ id: r.id, text: r.text, check: (r.check as RuleCheck) ?? null })),
+                  );
+                  return limit.source === 'rule' ? null : { words: pageLimitWords(limit.target) };
+                })(),
+              },
             )
           : []
       }

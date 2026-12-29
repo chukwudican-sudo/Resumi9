@@ -672,3 +672,23 @@ test('a section removed on purpose does not come back from a polish', () => {
   );
   assert.ok(!applied.sections?.some((s) => s.key === 'summary'));
 });
+
+test('polish never changes the skills it is handed', () => {
+  /*
+   * It used to lay its own regrouping over the resume and write the same
+   * grouping back into the profile, so the model's headings and merges became
+   * the person's Technical Skills. The list is theirs and the source of truth;
+   * what a resume prints from it is chosen per posting, elsewhere.
+   */
+  const structure = {
+    name: 'A Person', contact: {}, education: [], experience: [], projects: [],
+    skills: [{ category: 'Their Heading', items: 'React, React.js, Uses Python for backend work' }],
+  } as unknown as Parameters<typeof applyPolish>[0];
+  const polished = applyPolish(structure, {
+    skillGroups: [{ category: 'A Better Heading', items: ['React'] }],
+    sections: [],
+    corrections: [],
+    warnings: [],
+  });
+  assert.deepEqual(polished.skills, structure.skills);
+});

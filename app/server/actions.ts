@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { readPreferences, type PageLimitSetting } from '../lib/preferences';
 import { requireUserId } from './auth';
 import {
   createRule as createRuleRow,
@@ -19,6 +20,10 @@ import {
   setApplicationStatus as setApplicationStatusRow,
   saveContactDetails as saveContactRow,
   savePageChoice as savePageChoiceRow,
+  readPreferencesFor,
+  savePreferencesFor,
+  restorePrePolishSkills as restorePrePolishSkillsRow,
+  forgetPrePolishSkills,
   saveMasterResume,
   saveSkillGroups,
   setOnboardingGoal as setGoalRow,
@@ -119,6 +124,65 @@ export async function savePageChoice(
   }
   revalidatePath('/applications');
   return { saved: true };
+}
+
+/**
+ * Page length and the skills cap, as chosen on the account page.
+ *
+ * Merged into what is already saved rather than replacing it, so choosing a
+ * page length does not quietly reset a skills cap set last week. `null` for a
+ * field puts it back to unset — "Resumi's default" without having chosen it.
+ *
+ * Returns a result rather than throwing, for the reason `savePageChoice` does:
+ * the column is applied by hand, and until it is a save cannot land.
+ */
+export async function savePreferences(
+  change: { pageLimit?: PageLimitSetting | null; skillsLines?: number | null; skillsTerms?: number | null },
+): Promise<{ saved: boolean; message?: string }> {
+  const userId = await requireUserId();
+  const current = await readPreferencesFor(userId);
+  const next: Record<string, unknown> = { ...current };
+  for (const key of ['pageLimit', 'skillsLines', 'skillsTerms'] as const) {
+    if (!(key in change)) continue;
+    if (change[key] === null) delete next[key];
+    else next[key] = change[key];
+  }
+  // Anything the reader would not accept is refused here, not silently dropped.
+  const clean = readPreferences(next);
+  for (const key of ['pageLimit', 'skillsLines', 'skillsTerms'] as const) {
+    if (key in change && change[key] !== null && !(key in clean)) {
+      return { saved: false, message: 'That is not a setting Resumi can use.' };
+    }
+  }
+  try {
+    await savePreferencesFor(userId, clean);
+  } catch (err) {
+    console.error('[Resumi9] Could not save preferences:', err);
+    return { saved: false, message: 'That could not be saved just now. Nothing has changed.' };
+  }
+  revalidatePath('/account');
+  revalidatePath('/applications');
+  return { saved: true };
+}
+
+/**
+ * Puts back the skills a past polish rewrote, because they asked.
+ *
+ * Never run automatically. The Technical Skills page shows what changed and
+ * this is the button under it.
+ */
+export async function restoreEarlierSkills(): Promise<{ restored: boolean }> {
+  const userId = await requireUserId();
+  const restored = await restorePrePolishSkillsRow(userId);
+  revalidatePath('/setup');
+  return { restored };
+}
+
+/** They would rather keep what they have now, so the offer goes. */
+export async function keepCurrentSkills(): Promise<void> {
+  const userId = await requireUserId();
+  await forgetPrePolishSkills(userId);
+  revalidatePath('/setup');
 }
 
 /**

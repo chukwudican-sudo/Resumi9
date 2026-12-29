@@ -1,6 +1,8 @@
 import { and, desc, eq, inArray, isNotNull, isNull, lte, notInArray, sql } from 'drizzle-orm';
 import { db } from './client';
 import type { ResumeStructure } from '../../lib/types';
+import { readPreferences, type Preferences } from '../../lib/preferences';
+import { readSkills } from '../../lib/buildResume';
 import { DAILY_CREDITS, nextReset } from '../../lib/credits';
 import type { Fault, Stage } from '../../lib/failures';
 import { splitEmployment } from '../../lib/employment';
@@ -131,6 +133,101 @@ function isUndefinedColumn(err: unknown): boolean {
  */
 export async function savePageChoice(userId: string, choice: PageChoice): Promise<void> {
   await db.execute(sql`update ${users} set page_choice = ${choice} where id = ${userId}`);
+}
+
+/**
+ * Their saved settings, and survives the column not being there yet.
+ *
+ * Read on its own rather than through `getUser`, for the reason `page_choice`
+ * is: `db.select().from(users)` names every declared column, so declaring this
+ * one before 0015 is applied would fail every query on the table. Unset and
+ * unapplied read the same — `{}` — which is what keeps today's behaviour.
+ */
+export async function readPreferencesFor(userId: string, on: Executor = db): Promise<Preferences> {
+  try {
+    const [row] = (await on.execute(sql`
+      select preferences from ${users} where id = ${userId} limit 1
+    `)) as unknown as [{ preferences: unknown } | undefined];
+    return readPreferences(row?.preferences ?? null);
+  } catch (err) {
+    if (isUndefinedColumn(err)) return {};
+    throw err;
+  }
+}
+
+/**
+ * Saves them, validated. Throws if the column is not there, so a button can
+ * say it did not work rather than appear to.
+ *
+ * Validated through `readPreferences` before it is written, so nothing the
+ * reader would discard ever reaches the table.
+ */
+export async function savePreferencesFor(userId: string, prefs: Preferences): Promise<void> {
+  const clean = readPreferences(prefs);
+  await db.execute(sql`update ${users} set preferences = ${JSON.stringify(clean)}::jsonb where id = ${userId}`);
+}
+
+/** Their skills as they were before a past polish rewrote them. */
+export interface PrePolishSkills {
+  groups: { category: string; items: string }[];
+  at: Date;
+}
+
+/**
+ * The copy kept by 0015, if there is one.
+ *
+ * Null when there is none, when the column does not exist yet, and when the
+ * copy says the same as what they have now — a record of a change that made
+ * no difference is not something to offer back.
+ */
+export async function readPrePolishSkills(userId: string, on: Executor = db): Promise<PrePolishSkills | null> {
+  let row: { pre_polish_skills: unknown; pre_polish_at: unknown } | undefined;
+  try {
+    [row] = (await on.execute(sql`
+      select pre_polish_skills, pre_polish_at from ${profiles} where user_id = ${userId} limit 1
+    `)) as unknown as [{ pre_polish_skills: unknown; pre_polish_at: unknown } | undefined];
+  } catch (err) {
+    if (isUndefinedColumn(err)) return null;
+    throw err;
+  }
+  const texts = Array.isArray(row?.pre_polish_skills)
+    ? (row!.pre_polish_skills as unknown[]).filter((t): t is string => typeof t === 'string')
+    : [];
+  // Converted, not cast: `db.execute` hands a timestamptz back as a string.
+  const at = toDate(row?.pre_polish_at as string | Date | null | undefined);
+  if (!texts.length || !at) return null;
+
+  const before = readSkills(texts.map((text) => ({ category: 'skill', text })));
+  const nowRows = await on
+    .select({ category: facts.category, text: facts.text })
+    .from(facts)
+    .where(and(eq(facts.userId, userId), eq(facts.category, 'skill')));
+  const now = readSkills(nowRows);
+  if (JSON.stringify(before) === JSON.stringify(now)) return null;
+  return { groups: before, at };
+}
+
+/**
+ * Puts their earlier skills back, because they asked — then forgets the copy.
+ *
+ * The one write to somebody's skills that this app makes, and it is theirs:
+ * pressed on the Technical Skills page after seeing what would change. Goes
+ * through `saveSkillGroups`, the same path as the form, so the list is
+ * replaced exactly as a save would replace it.
+ */
+export async function restorePrePolishSkills(userId: string): Promise<boolean> {
+  const kept = await readPrePolishSkills(userId);
+  if (!kept) return false;
+  await saveSkillGroups(userId, kept.groups);
+  await forgetPrePolishSkills(userId);
+  return true;
+}
+
+/** They looked and would rather keep what they have now. */
+export async function forgetPrePolishSkills(userId: string): Promise<void> {
+  await db.execute(sql`
+    update ${profiles} set pre_polish_skills = null, pre_polish_at = null where user_id = ${userId}
+  `);
 }
 
 export async function setOnboardingGoal(userId: string, stage: string, targetField: string) {
@@ -375,6 +472,24 @@ export async function getActiveFacts(userId: string) {
  * edit them; but an answer given once should keep paying out on every job after
  * it, which is exactly what the panel that collects them promises.
  */
+/**
+ * Their Technical Skills, exactly as the page shows them.
+ *
+ * Read from the facts the page edits rather than from the derived resume, so
+ * a tailor picks from the list the person actually saved — not a copy built
+ * from it that can be a save behind.
+ */
+export async function getSkillGroups(userId: string): Promise<{ category: string; items: string }[]> {
+  const rows = await db
+    .select({ category: facts.category, text: facts.text })
+    .from(facts)
+    // The same filter, and the same absence of an ORDER BY, as the query the
+    // Technical Skills page is filled from — so "the order they listed them
+    // in" is the same order on the page and in the tailor.
+    .where(and(eq(facts.userId, userId), eq(facts.category, 'skill'), eq(facts.status, 'active')));
+  return readSkills(rows);
+}
+
 export async function getSupportingFacts(userId: string) {
   return db
     .select({

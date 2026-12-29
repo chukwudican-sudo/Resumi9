@@ -3,15 +3,18 @@ import type { Contact } from '../components/setup/ContactSection';
 import { entryFromRow, type EntryWithBullets } from '../lib/buildResume';
 import type { ResumeStructure } from '../lib/types';
 import { requireUserId } from '../server/auth';
-import { getProfile, getResumeInputs, getUser } from '../server/db/repository';
+import { getProfile, getResumeInputs, getUser, readPrePolishSkills } from '../server/db/repository';
 
 /** Where a resume gets built and edited. Everything here is typed by hand. */
 export default async function SetupPage() {
   const userId = await requireUserId();
-  const [{ entryRows, factRows, sections }, user, profile] = await Promise.all([
+  const [{ entryRows, factRows, sections }, user, profile, earlier] = await Promise.all([
     getResumeInputs(userId),
     getUser(userId),
     getProfile(userId),
+    // Skills a past polish rewrote, if a copy was kept and differs from now.
+    // Null for nearly everybody, and until migration 0015 is applied.
+    readPrePolishSkills(userId),
   ]);
 
   const entries: EntryWithBullets[] = entryRows.map(entryFromRow);
@@ -47,6 +50,7 @@ export default async function SetupPage() {
       // Changes on every save, which is what the preview keys its rebuild off.
       // Counting entries would miss an edit to one that already existed.
       savedAt={profile?.updatedAt?.toISOString() ?? ''}
+      earlierSkills={earlier ? { groups: earlier.groups, at: earlier.at.toISOString() } : null}
     />
   );
 }

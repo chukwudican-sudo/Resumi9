@@ -145,8 +145,18 @@ export function pageLimit(rules: CheckableRule[]): { target: number; theirs: boo
     : { target: DEFAULT_PAGE_TARGET, theirs: false };
 }
 
-/** "your rules ask for one page", or the truth when no rule said so. */
-export function limitPhrase(target: number, theirs: boolean): string {
+/**
+ * "your rules ask for one page", or the truth when no rule said so.
+ *
+ * Three sources now, not two: a page length can come from their settings,
+ * from a rule they wrote before settings existed, or from Resumi. Each says
+ * whose it is, because quoting somebody a rule they never wrote — or calling
+ * their own setting a rule — is the small untruth that makes the rest of the
+ * panel unbelievable.
+ */
+export function limitPhrase(target: number, theirs: boolean, from: 'setting' | 'rule' = 'rule'): string {
+  if (!Number.isFinite(target)) return 'you have no page limit';
   const pages = target === 1 ? 'one page' : `${target} pages`;
-  return theirs ? `your rules ask for ${pages}` : `Resumi keeps resumes to ${pages}`;
+  if (!theirs) return `Resumi keeps resumes to ${pages}`;
+  return from === 'setting' ? `your page limit is ${pages}` : `your rules ask for ${pages}`;
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matchedLabels, missingPins, pinEntry, pinnedOverLine, pinsFromRules, readPins, unmatchedNames } from './pins';
+import { matchedLabels, missingPins, pinEntry, pinnedOverLine, pinsFromRules, presencePins, readPins, skillEdits, unmatchedNames, withSkillEdits } from './pins';
 import type { ResumeStructure } from './types';
 
 /**
@@ -400,4 +400,65 @@ test('a one-clause promise reads exactly as it did', () => {
 
 test('a removal clause on its own promises nothing', () => {
   assert.deepEqual(readPins('Remove the Kudi Kitchen entry from Technical Projects only.', RESUME), []);
+});
+
+/*
+ * ---------------------------------------------------------------------------
+ * The change box's skill edits, carried with the application.
+ *
+ * A tailor now picks the skills itself, from the profile, every time. So an
+ * edit made in the change box — add Jira, take Python off, lead with Go —
+ * would be undone by the next tailor unless it is kept somewhere the tailor
+ * reads. Pins are already that place.
+ * ---------------------------------------------------------------------------
+ */
+
+const SKILLED = {
+  name: 'A Person', contact: {}, education: [], experience: [], projects: [],
+  skills: [{ category: 'Languages', items: 'Python, Go' }],
+} as unknown as Parameters<typeof missingPins>[0];
+
+test('"keep it off" is broken by the skill being there, not by its absence', () => {
+  const off = { place: 'skills_off' as const, text: 'Python', label: 'Python' };
+  assert.equal(missingPins(SKILLED, [off]).length, 1, 'Python is on the page, which is what they asked not to have');
+  const without = { ...SKILLED, skills: [{ category: 'Languages', items: 'Go' }] } as typeof SKILLED;
+  assert.equal(missingPins(without, [off]).length, 0);
+});
+
+test('a "list first" edit is an order, so no cut can break it', () => {
+  const first = { place: 'skills_first' as const, text: 'Rust', label: 'Rust' };
+  assert.deepEqual(missingPins(SKILLED, [first]), []);
+});
+
+test('a pin of a kind this build does not know is ignored, not a crash', () => {
+  // textsIn had no default and returned undefined, which `.some` threw on.
+  const odd = [{ place: 'something_new', text: 'X', label: 'X' }] as unknown as Parameters<typeof missingPins>[1];
+  assert.doesNotThrow(() => missingPins(SKILLED, odd));
+});
+
+test('only presence pins reach the fitter', () => {
+  const pins = [
+    { place: 'experience' as const, text: 'Aegon', label: 'Aegon' },
+    { place: 'skills_off' as const, text: 'Python', label: 'Python' },
+    { place: 'skills_first' as const, text: 'Go', label: 'Go' },
+  ];
+  // A "keep it off" pin named in "you asked to keep" would be the app
+  // contradicting the person in their own words.
+  assert.deepEqual(presencePins(pins).map((p) => p.text), ['Aegon']);
+  assert.deepEqual(skillEdits(pins), { keep: [], drop: ['Python'], lead: ['Go'] });
+});
+
+test('a skill edit replaces what was said before about the same skill', () => {
+  // Asked for, then taken off: one instruction standing, not two at war.
+  let pins = withSkillEdits([], { keep: ['Python'] });
+  pins = withSkillEdits(pins, { drop: ['Python'] });
+  assert.deepEqual(skillEdits(pins), { keep: [], drop: ['Python'], lead: [] });
+  pins = withSkillEdits(pins, { keep: ['Python'] });
+  assert.deepEqual(skillEdits(pins), { keep: ['Python'], drop: [], lead: [] });
+});
+
+test('skill edits leave every other pin alone', () => {
+  const entry = { place: 'experience' as const, text: 'Aegon', label: 'Aegon' };
+  const pins = withSkillEdits([entry], { drop: ['Python'], lead: ['Go'] });
+  assert.ok(pins.some((p) => p.place === 'experience' && p.text === 'Aegon'));
 });

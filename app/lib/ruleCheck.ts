@@ -151,7 +151,19 @@ export function runChecks(
    * then reads as guidance, never as a failure: telling somebody their resume
    * broke a rule because the app did not check is worse than saying nothing.
    */
-  measured: { pages?: number | null } = {},
+  measured: {
+    pages?: number | null;
+    /**
+     * Their page-length setting, when it is what decides.
+     *
+     * Settings decide page length once somebody has chosen there, so a rule
+     * that also sets a page count is not the one in force — and checking the
+     * resume against it would mark a two-page resume as failing a one-page
+     * rule the app was told, in settings, not to apply. Absent means no
+     * setting has been chosen and the rule is still the one in force.
+     */
+    pageSetting?: { words: string } | null;
+  } = {},
 ): RuleResult[] {
   const fields = textOf(structure);
   const bullets = bulletsOf(structure);
@@ -237,6 +249,13 @@ export function runChecks(
       }
 
       case 'max_pages': {
+        if (measured.pageSetting) {
+          return {
+            ...base,
+            verdict: 'guidance',
+            evidence: `Page length is set in your account settings (${measured.pageSetting.words}), so this rule's page count is not the one used.`,
+          };
+        }
         const limit = rule.check.limit;
         const pages = measured.pages;
         if (typeof pages !== 'number') return { ...base, verdict: 'guidance' };

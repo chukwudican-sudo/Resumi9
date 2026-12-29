@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState, useTransition } from 'react';
-import { saveSectionContent, saveSkills } from '../../server/actions';
+import { keepCurrentSkills, restoreEarlierSkills, saveSectionContent, saveSkills } from '../../server/actions';
 import { useUndo } from '../undo/UndoProvider';
 import { useConfirm } from '../undo/ConfirmProvider';
 import { joinLevel, levelOptions, splitLevel } from '../../lib/proficiency';
@@ -97,6 +97,7 @@ export default function SkillsSection({
   label = 'Skills',
   groups,
   addTerm,
+  earlier,
   onSaved,
   onDirty,
 }: {
@@ -111,6 +112,11 @@ export default function SkillsSection({
    * saying it, and Save is them confirming it.
    */
   addTerm?: string;
+  /**
+   * Their skills as they were before a past polish rewrote them, if a copy
+   * was kept and differs from what they have now. Offered, never applied.
+   */
+  earlier?: { groups: SkillGroup[]; at: string } | null;
   onSaved: () => void;
   onDirty: (dirty: boolean) => void;
 }) {
@@ -306,9 +312,17 @@ export default function SkillsSection({
       <SectionHeading sectionKey={sectionKey} label={label} onRenamed={onSaved} />
       <p className="mt-2.5 text-[15px] leading-relaxed text-ink-prose">
         {isSkills ? (
+          /*
+            * This said "the ordering is not your problem", and it now is. A
+            * tailored resume prints what the job asks for first and then goes
+            * by the order here — the only signal there is for which skills
+            * are someone's strongest — so the order is how they say it.
+            */
           <>
-            Grouped, comma separated. Tailoring reorders these for each job, so put everything you
-            genuinely have &mdash; the ordering is not your problem.
+            Grouped and comma separated. <span className="text-ink">List your strongest skills first in each
+            group</span> &mdash; each tailored resume prints what the job asks for, then goes by your order
+            when there isn&rsquo;t room for everything. Put everything you genuinely have: only a short
+            selection goes on each resume, and this list is never changed for you.
           </>
         ) : levels ? (
           <>The language, how well you speak it, and a certificate if you have one.</>
@@ -316,6 +330,8 @@ export default function SkillsSection({
           <>From your resume. A label on the left, what goes with it on the right.</>
         )}
       </p>
+
+      {isSkills && earlier ? <EarlierSkills earlier={earlier} now={groups} /> : null}
 
       <div className="mt-7 flex flex-col gap-3">
         {rows.length === 0 ? (
@@ -445,6 +461,138 @@ export default function SkillsSection({
           {pending ? 'Saving…' : 'Save'}
         </button>
       </div>
+    </div>
+  );
+}
+
+/**
+ * What a past polish changed in somebody's skills, in their terms.
+ *
+ * Exported and pure so it can be tested without rendering. Terms are compared
+ * the way the page shows them — trimmed, case-insensitive — and headings by
+ * name, so a regrouped line reads as renamed rather than as everything having
+ * been deleted and re-added.
+ */
+export function earlierDiff(before: readonly SkillGroup[], now: readonly SkillGroup[]) {
+  const terms = (groups: readonly SkillGroup[]) =>
+    new Map(groups.flatMap((g) => splitTerms(g.items).map((t) => [t.trim().toLowerCase(), t.trim()] as const)));
+  const heads = (groups: readonly SkillGroup[]) => new Set(groups.map((g) => g.category.trim().toLowerCase()));
+  const b = terms(before);
+  const n = terms(now);
+  const hb = heads(before);
+  const hn = heads(now);
+  return {
+    /** In the earlier list and not in the current one. */
+    lost: [...b].filter(([k]) => !n.has(k)).map(([, v]) => v),
+    /** In the current list and not in the earlier one. */
+    gained: [...n].filter(([k]) => !b.has(k)).map(([, v]) => v),
+    /** Headings they had that no longer exist. */
+    headings: before.map((g) => g.category).filter((c) => !hn.has(c.trim().toLowerCase())),
+    /** Headings that exist now and did not before. */
+    newHeadings: now.map((g) => g.category).filter((c) => !hb.has(c.trim().toLowerCase())),
+  };
+}
+
+/**
+ * The offer to put earlier skills back.
+ *
+ * Polish used to replace every skill with its own regrouping, and it no longer
+ * touches skills at all. For the few people whose list it already rewrote, a
+ * copy was kept; this shows what changed and lets them choose. Nothing is
+ * restored without the button, and dismissing it keeps what they have.
+ */
+function EarlierSkills({ earlier, now }: { earlier: { groups: SkillGroup[]; at: string }; now: SkillGroup[] }) {
+  const [open, setOpen] = useState(false);
+  const [pending, startTransition] = useTransition();
+  const [gone, setGone] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (gone) return null;
+
+  const diff = earlierDiff(earlier.groups, now);
+  const when = new Date(earlier.at).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+
+  return (
+    <div className="mt-5 rounded border border-flag-line bg-flag-wash px-4 py-3.5 text-[13px] leading-relaxed text-flag-ink">
+      <p>
+        On {when}, Resumi&rsquo;s tidy-up rewrote your skills
+        {diff.lost.length ? ` and left out ${diff.lost.length} you had listed` : ''}
+        {diff.headings.length ? `${diff.lost.length ? ',' : ' and'} renamed your groups` : ''}. It doesn&rsquo;t do
+        that any more. You can have your earlier list back.
+      </p>
+      {open ? (
+        <div className="mt-2.5 flex flex-col gap-1.5 text-[12.5px]">
+          {diff.lost.length ? (
+            <p>
+              <span className="text-ink">Left out:</span> {diff.lost.join(', ')}
+            </p>
+          ) : null}
+          {diff.headings.length ? (
+            <p>
+              <span className="text-ink">Your groups were:</span> {diff.headings.join(', ')}
+              {diff.newHeadings.length ? ` — now ${diff.newHeadings.join(', ')}` : ''}
+            </p>
+          ) : null}
+          {diff.gained.length ? (
+            <p>
+              <span className="text-ink">Added since:</span> {diff.gained.join(', ')} — these would go if you
+              restore.
+            </p>
+          ) : null}
+          <p>
+            <span className="text-ink">Your earlier list:</span>{' '}
+            {earlier.groups.map((g) => `${g.category}: ${g.items}`).join(' · ')}
+          </p>
+        </div>
+      ) : null}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setOpen((v) => !v)}
+          className="rounded border border-rule-field bg-ground-surface px-3 py-1.5 text-[12.5px] text-ink-prose transition hover:border-accent hover:text-accent"
+        >
+          {open ? 'Hide what changed' : 'Show what changed'}
+        </button>
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() =>
+            startTransition(async () => {
+              setFailed(false);
+              try {
+                const { restored } = await restoreEarlierSkills();
+                // A hard reload, because the editor above holds its own copy
+                // of the rows and would otherwise keep showing the old ones.
+                if (restored) window.location.reload();
+                else setGone(true);
+              } catch {
+                setFailed(true);
+              }
+            })
+          }
+          className="rounded border border-rule-field bg-ground-surface px-3 py-1.5 text-[12.5px] text-ink-prose transition hover:border-accent hover:text-accent disabled:opacity-60"
+        >
+          Put my earlier skills back
+        </button>
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() =>
+            startTransition(async () => {
+              setFailed(false);
+              try {
+                await keepCurrentSkills();
+                setGone(true);
+              } catch {
+                setFailed(true);
+              }
+            })
+          }
+          className="text-[12.5px] text-ink-muted underline decoration-dotted underline-offset-2 hover:text-ink disabled:opacity-60"
+        >
+          Keep what I have now
+        </button>
+      </div>
+      {failed ? <p className="mt-2 text-[12px] text-flag">That could not be done just now. Nothing has changed.</p> : null}
     </div>
   );
 }

@@ -31,7 +31,55 @@ import type { ResumeStructure } from './types';
  */
 
 /** Where to look to see whether a pin still holds. */
-export type PinPlace = 'experience' | 'projects' | 'skills' | 'bullet';
+export type PinPlace = 'experience' | 'projects' | 'skills' | 'bullet' | 'skills_off' | 'skills_first';
+
+/**
+ * The places a pin means "this must be on the page".
+ *
+ * Two places are not presence at all. `skills_off` is a skill they asked to
+ * have taken OFF this application's resumes, and `skills_first` one they asked
+ * to have listed first — the change box's skill edits, carried forward with
+ * the application like every other pin so a re-tailor does not undo them.
+ * Neither is a promise the fitter keeps, and neither may ever be named in a
+ * sentence that says "you asked to keep".
+ */
+export const PRESENCE_PLACES: readonly PinPlace[] = ['experience', 'projects', 'skills', 'bullet'];
+
+/** Only the pins that promise something stays on the page. */
+export function presencePins(pins: readonly Pin[]): Pin[] {
+  return pins.filter((pin) => pin && PRESENCE_PLACES.includes(pin.place) && typeof pin.text === 'string');
+}
+
+/** The change box's skill edits for one application, as skillsFor reads them. */
+export function skillEdits(pins: readonly Pin[]): { keep: string[]; drop: string[]; lead: string[] } {
+  const of = (place: PinPlace) => pins.filter((p) => p?.place === place && p.text).map((p) => p.text);
+  return { keep: of('skills'), drop: of('skills_off'), lead: of('skills_first') };
+}
+
+/**
+ * Pins with one application's skill edits replaced.
+ *
+ * Replaced, not appended: taking Python off after once asking for it must
+ * leave one instruction standing, not two that contradict each other. A
+ * skill moved on or off loses whatever the opposite pin said about it.
+ */
+export function withSkillEdits(
+  pins: readonly Pin[],
+  change: { keep?: readonly string[]; drop?: readonly string[]; lead?: readonly string[] },
+): Pin[] {
+  const touched = [...(change.keep ?? []), ...(change.drop ?? []), ...(change.lead ?? [])].map(flat);
+  const skillPlace = (place: PinPlace) => place === 'skills' || place === 'skills_off';
+  const out = pins.filter((p) => {
+    if (!p) return false;
+    if (skillPlace(p.place) && touched.includes(flat(p.text))) return false;
+    if (p.place === 'skills_first' && (change.lead ?? []).length) return false;
+    return true;
+  });
+  for (const text of change.keep ?? []) out.push({ place: 'skills', text, label: text });
+  for (const text of change.drop ?? []) out.push({ place: 'skills_off', text, label: text });
+  for (const text of change.lead ?? []) out.push({ place: 'skills_first', text, label: text });
+  return out;
+}
 
 export interface Pin {
   readonly place: PinPlace;
@@ -126,6 +174,16 @@ function textsIn(structure: ResumeStructure, place: PinPlace): string[] {
         ...(structure.projects ?? []).flatMap((p) => p.bullets ?? []),
         ...(structure.education ?? []).flatMap((e) => e.bullets ?? []),
       ];
+    // The skills line, for the two pins that are about it without being a
+    // promise that something stays on it. See missingPins.
+    case 'skills_off':
+    case 'skills_first':
+      return textsIn(structure, 'skills');
+    // A place this code does not know. It had no default and returned
+    // undefined, which `.some` then threw on — so one stored pin of a kind a
+    // later build wrote would have taken the instruct route down.
+    default:
+      return [];
   }
 }
 
@@ -151,12 +209,17 @@ const squash = (text: string) => flat(text).replace(/ /g, '');
  */
 export function missingPins(structure: ResumeStructure, pins: readonly Pin[]): Pin[] {
   return pins.filter((pin) => {
+    if (!pin || typeof pin.text !== 'string') return false;
     const needle = flat(pin.text);
     if (!needle) return false;
+    // An order, not a presence: there is nothing for a cut to break.
+    if (pin.place === 'skills_first') return false;
     // Padded, so a pinned "SQL" is not answered by a line that only says
     // PostgreSQL. A tool sits between separators and a flattened line turns
     // every separator into a space, so the bounds are real.
-    return !textsIn(structure, pin.place).some((text) => ` ${flat(text)} `.includes(` ${needle} `));
+    const there = textsIn(structure, pin.place).some((text) => ` ${flat(text)} `.includes(` ${needle} `));
+    // "Keep it off" is broken by the skill being there, not by its absence.
+    return pin.place === 'skills_off' ? there : !there;
   });
 }
 

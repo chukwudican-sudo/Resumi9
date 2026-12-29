@@ -133,8 +133,14 @@ function readContact(facts: ContactFact[]) {
   };
 }
 
-/** Skills are stored as `Category: items` skill facts, or bare items. */
-function readSkills(facts: ContactFact[]): { category: string; items: string }[] {
+/**
+ * Skills are stored as `Category: items` skill facts, or bare items.
+ *
+ * Exported because the tailor reads a person's skills straight from the facts
+ * that the Technical Skills page edits — that list is the source of truth, and
+ * reading it from a derived resume instead is reading a copy that can be stale.
+ */
+export function readSkills(facts: ContactFact[]): { category: string; items: string }[] {
   const groups = new Map<string, string[]>();
   for (const f of facts) {
     if (f.category !== 'skill') continue;

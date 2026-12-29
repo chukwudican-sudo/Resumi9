@@ -389,9 +389,17 @@ export function applyPolish(structure: ResumeStructure, polish: PolishResult): R
     ...structure,
     experience: structure.experience.map((x) => ({ ...x, bullets: x.bullets })),
     projects: structure.projects.map((p) => ({ ...p, bullets: p.bullets })),
-    skills: polish.skillGroups.length
-      ? polish.skillGroups.map((g) => ({ category: g.category, items: g.items.join(', ') }))
-      : structure.skills,
+    /*
+     * Their skills, exactly as they saved them.
+     *
+     * This laid the pass's own regrouping over the resume, and the same
+     * regrouping was written back into the profile — so the model's headings
+     * and the model's merges became the person's Technical Skills, and
+     * anything it judged too long to be a term was gone. The Technical Skills
+     * page is the full list and the source of truth; what a RESUME prints from
+     * it is chosen later, per posting, by skillsFor, without touching the list.
+     */
+    skills: structure.skills,
     sections,
   };
 }

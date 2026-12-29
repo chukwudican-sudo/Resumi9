@@ -5,7 +5,11 @@ import LookingFor from '../components/account/LookingFor';
 import { DEFAULT_LOCALE } from '../lib/locales';
 import { DAILY_CREDITS, creditsLabel, hoursUntil, nextReset } from '../lib/credits';
 import { requireUserId } from '../server/auth';
-import { getUser } from '../server/db/repository';
+import { getActiveRules, getUser, readPageChoice, readPreferencesFor } from '../server/db/repository';
+import PageLength from '../components/account/PageLength';
+import SkillsCap from '../components/account/SkillsCap';
+import { effectivePageLimit, pageLimitConflict, pageLimitWords } from '../lib/preferences';
+import type { RuleCheck } from '../lib/rules';
 
 /**
  * The account, and nothing about the resume.
@@ -21,7 +25,19 @@ import { getUser } from '../server/db/repository';
  */
 export default async function AccountPage() {
   const userId = await requireUserId();
-  const user = await getUser(userId);
+  const [user, prefs, rules, thinChoice] = await Promise.all([
+    getUser(userId),
+    readPreferencesFor(userId),
+    getActiveRules(userId),
+    readPageChoice(userId),
+  ]);
+  const checkable = rules.map((r) => ({ id: r.id, text: r.text, check: (r.check as RuleCheck) ?? null }));
+  const limit = effectivePageLimit(prefs, checkable);
+  // The rule that sets a page count, by its own words — the tightest, which is
+  // the one pageLimit reads.
+  const pageRule = checkable
+    .filter((r) => r.check?.kind === 'max_pages')
+    .sort((a, b) => ((a.check as { limit: number }).limit ?? 0) - ((b.check as { limit: number }).limit ?? 0))[0];
 
   const credits = user?.credits ?? 0;
   const resetAt = user?.creditsResetAt ?? nextReset();
@@ -51,6 +67,27 @@ export default async function AccountPage() {
             note="Which English your resumes are written in."
           >
             <LanguagePicker current={user?.locale ?? DEFAULT_LOCALE} />
+          </Block>
+
+          <Block
+            title="Page length"
+            note="How long your tailored resumes may run. This is the one place that decides it."
+          >
+            <PageLength
+              setting={prefs.pageLimit ?? null}
+              source={limit.source}
+              inForce={pageLimitWords(limit.target)}
+              rule={pageRule ? { text: pageRule.text, pages: (pageRule.check as { limit: number }).limit } : null}
+              conflict={pageLimitConflict(limit)}
+              thinChoice={thinChoice}
+            />
+          </Block>
+
+          <Block
+            title="Skills on each resume"
+            note="How many of your skills a tailored resume prints. Your full list on the Technical Skills page is never changed."
+          >
+            <SkillsCap lines={prefs.skillsLines ?? null} terms={prefs.skillsTerms ?? null} />
           </Block>
 
           <Block

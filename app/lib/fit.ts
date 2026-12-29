@@ -152,6 +152,22 @@ export interface FitOptions {
    * is what every caller that does not pass it is doing.
    */
   targetIsTheirs?: boolean;
+  /**
+   * Whether a limit that is theirs came from their settings or from a rule.
+   *
+   * Wording only, like `targetIsTheirs`: "your page limit is one page" for a
+   * setting, "your rules ask for one page" for a rule. Absent reads as a rule,
+   * which is what every caller meant before settings existed.
+   */
+  targetFrom?: 'setting' | 'rule';
+  /**
+   * The most skills lines this person's resumes print.
+   *
+   * Their setting where they chose one, `MAX_SKILL_LINES` otherwise. The cap
+   * ran as a constant, so somebody who asked for six lines would have had one
+   * quietly taken off by a number they never saw.
+   */
+  maxSkillLines?: number;
   /** What may go, least relevant first. */
   cuts: CutTarget[];
   /**
@@ -731,11 +747,12 @@ export function cappedSkills(
   structure: ResumeStructure,
   posting: string,
   pinned: readonly Pin[],
+  maxLines: number = MAX_SKILL_LINES,
 ): { structure: ResumeStructure; dropped: string[] } {
   const lines = structure.skills ?? [];
-  if (lines.length <= MAX_SKILL_LINES) return { structure, dropped: [] };
+  if (lines.length <= maxLines) return { structure, dropped: [] };
 
-  const spare = lines.length - MAX_SKILL_LINES;
+  const spare = lines.length - maxLines;
   const gone = new Set<number>();
   for (const line of weakestLines(structure, posting)) {
     if (gone.size >= spare) break;
@@ -859,6 +876,8 @@ function describe(cuts: ResolvedCut[], target: number): string[] {
  * have worked — and cut nothing.
  */
 export async function fitToPages(structure: ResumeStructure, opts: FitOptions): Promise<FitResult> {
+  /** Whose limit this is, in their terms. See rules.ts/limitPhrase. */
+  const limitWords = () => limitPhrase(opts.target, opts.targetIsTheirs ?? false, opts.targetFrom ?? 'rule');
   /*
    * What they said to keep, less whatever is already not here.
    *
@@ -881,7 +900,7 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
    * The longest section on the page was sized by whether something else ran
    * over, which is nobody's decision.
    */
-  const capped = cappedSkills(structure, opts.posting ?? '', pinned);
+  const capped = cappedSkills(structure, opts.posting ?? '', pinned, opts.maxSkillLines);
   structure = capped.structure;
   const capLog = capped.dropped.length
     ? [
@@ -892,7 +911,9 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
          * the great majority who have never written a rule about skills.
          * MAX_SKILL_LINES is a constant in this file.
          */
-        `Technical Skills was ${capped.dropped.length + MAX_SKILL_LINES} lines; Resumi keeps it to ${MAX_SKILL_LINES} or fewer, so ` +
+        `Technical Skills was ${capped.dropped.length + (opts.maxSkillLines ?? MAX_SKILL_LINES)} lines; ${
+          opts.maxSkillLines !== undefined ? 'your settings keep it to' : 'Resumi keeps it to'
+        } ${opts.maxSkillLines ?? MAX_SKILL_LINES} or fewer, so ` +
           `${capped.dropped.join(', ')} ${capped.dropped.length === 1 ? 'went' : 'went'} — ${capped.dropped.length === 1 ? 'the line' : 'the lines'} this posting mentions least.`,
       ]
     : [];
@@ -907,7 +928,7 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
   if (pages <= opts.target) return { ...unchanged, pages };
 
   // Attributed to a rule only when a rule said it. See rules.ts/limitPhrase.
-  const tooLong = `This runs to ${pagesWord(pages)} and ${limitPhrase(opts.target, opts.targetIsTheirs ?? false)}.`;
+  const tooLong = `This runs to ${pagesWord(pages)} and ${limitWords()}.`;
 
   const all = usableCuts(structure, opts.cuts, opts.posting ?? '');
   const ranked = all.ranked;
@@ -1126,10 +1147,7 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
    * and has no business guessing, so it says what each costs and stops.
    */
   const offerLine = (atPages: number) =>
-    `${limitPhrase(opts.target, opts.targetIsTheirs ?? false)[0].toUpperCase()}${limitPhrase(
-      opts.target,
-      opts.targetIsTheirs ?? false,
-    ).slice(1)}, and this runs to ${pagesWord(atPages)}. It can be made to fit, but only by cutting ` +
+    `${limitWords()[0].toUpperCase()}${limitWords().slice(1)}, and this runs to ${pagesWord(atPages)}. It can be made to fit, but only by cutting ` +
     `every entry on it back to a single line. Hold the limit and lose the detail, or keep the detail ` +
     `and run over — tell Resumi which you would rather have and it will do that from now on.`;
 
@@ -1232,10 +1250,7 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
     // decision, not a failure, so it does not get the failure wording.
     short.push(offerLine(best.pages));
   } else if (best.pages > opts.target) {
-    const came = `This came down from ${pagesWord(pages)} to ${pagesWord(best.pages)}, and ${limitPhrase(
-      opts.target,
-      opts.targetIsTheirs ?? false,
-    )}.`;
+    const came = `This came down from ${pagesWord(pages)} to ${pagesWord(best.pages)}, and ${limitWords()}.`;
     const why = (await pinsDecide())
       ? pinnedOverLine(pinned, best.pages, opts.target, opts.targetIsTheirs ?? false)
       : `Everything least relevant to this posting is already off, so ${pagesWord(best.pages)} is the shortest it reaches ` +

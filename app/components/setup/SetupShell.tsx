@@ -53,6 +53,7 @@ export default function SetupShell({
   stale,
   savedAt,
   initialConfirmed,
+  earlierSkills,
 }: {
   initialEntries: EntryWithBullets[];
   initialFacts: ContactFact[];
@@ -64,6 +65,8 @@ export default function SetupShell({
   savedAt: string;
   /** Sections already been through. See profiles.confirmedSections. */
   initialConfirmed: string[];
+  /** Skills a past polish rewrote, kept so they can be offered back. */
+  earlierSkills?: { groups: SkillGroup[]; at: string } | null;
 }) {
   const router = useRouter();
   const ask = useConfirm();
@@ -563,6 +566,7 @@ export default function SetupShell({
                  * promises that nothing lands on a resume unless they say so.
                  */
                 addTerm={open.key === 'skills' ? (searchParams.get('add') ?? undefined) : undefined}
+                earlier={open.key === 'skills' ? earlierSkills ?? null : null}
                 onSaved={() => { confirm(open.key); afterSave(); }}
                 onDirty={setDirty}
               />

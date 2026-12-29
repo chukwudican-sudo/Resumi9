@@ -343,3 +343,18 @@ test('with nothing resolved it falls back to what they wrote', () => {
   // better their own words than an empty sentence.
   assert.match(describeCheck({ kind: 'always_include', names: ['Aegon'] })!, /Aegon will never be dropped/);
 });
+
+test('a page-count rule defers to the page setting when one decides', () => {
+  /*
+   * Settings decide page length once chosen. A rule saying one page, checked
+   * against a two-page resume the person set in settings to allow, would be
+   * marked as failing a limit the app was told not to apply.
+   */
+  const structure = { name: 'A', contact: {}, education: [], experience: [], projects: [], skills: [] } as unknown as Parameters<typeof runChecks>[0];
+  const rule = { id: 'r', text: 'Keep it to one page', check: { kind: 'max_pages' as const, limit: 1 } };
+  const [ruled] = runChecks(structure, [rule], { pages: 2 });
+  assert.equal(ruled.verdict, 'fail', 'with no setting, the rule is in force');
+  const [deferred] = runChecks(structure, [rule], { pages: 2, pageSetting: { words: '2 pages' } });
+  assert.equal(deferred.verdict, 'guidance');
+  assert.match(deferred.evidence ?? '', /account settings \(2 pages\)/);
+});
