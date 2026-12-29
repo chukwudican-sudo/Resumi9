@@ -15,7 +15,7 @@ import type { ApplicationStatus } from './ApplicationRow';
 import PdfPreview from './PdfPreview';
 import PageOutline from './PageOutline';
 import StrengthenPanel from './StrengthenPanel';
-import { restoreResumeVersion } from '../../server/actions';
+import { restoreResumeVersion, savePageChoice } from '../../server/actions';
 import BeforeResume from './BeforeResume';
 import { useConfirm } from '../undo/ConfirmProvider';
 import type { RequirementMatch } from '../../lib/requirementMatch';
@@ -125,6 +125,18 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
   const [error, setError] = useState<string | null>(null);
   /** Whether the failed attempt's credit came back, as the server reported it. */
   const [creditKept, setCreditKept] = useState(false);
+  /*
+   * A decision the app would not make on somebody's behalf.
+   *
+   * Their page limit was within reach and only by cutting every entry on the
+   * page back to a line, so it ran over instead and is asking which they would
+   * rather have. Answered once and saved as a preference — it is a standing
+   * fact about how they want their resumes made, not a question for every
+   * tailor.
+   */
+  const [choice, setChoice] = useState<'limit_or_depth' | null>(null);
+  const [savingChoice, setSavingChoice] = useState(false);
+  const [choiceError, setChoiceError] = useState<string | null>(null);
   const [tab, setTab] = useState<'review' | 'posting'>('review');
   const [instruction, setInstruction] = useState('');
   /**
@@ -218,6 +230,7 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
         return;
       }
       setEditsLeft(typeof data?.editsLeft === 'number' ? data.editsLeft : null);
+      setChoice(data?.choice === 'limit_or_depth' ? 'limit_or_depth' : null);
 
       /*
        * A question, not a change.
@@ -272,6 +285,35 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
     }
   }
 
+  /*
+   * Their answer, kept.
+   *
+   * 'thin' holds the limit however thin the page gets; 'depth' keeps the
+   * detail and runs over. The resume on screen already IS the 'depth' answer —
+   * that is what the app does while nobody has said — so choosing it only
+   * stops the question coming back, and choosing 'thin' re-tailors.
+   */
+  async function answerChoice(answer: 'thin' | 'depth') {
+    if (savingChoice) return;
+    setSavingChoice(true);
+    setChoiceError(null);
+    try {
+      const result = await savePageChoice(answer);
+      if (!result.saved) {
+        setChoiceError(result.message ?? 'That could not be saved just now.');
+        return;
+      }
+      setChoice(null);
+      // Only 'thin' changes this resume, and it changes it by re-fitting —
+      // which is what "Tailor again" does. Said rather than done silently.
+      if (answer === 'depth') startTransition(() => router.refresh());
+    } catch {
+      setChoiceError('That could not be saved just now.');
+    } finally {
+      setSavingChoice(false);
+    }
+  }
+
   /** Resolves false when the tailor failed, so a caller can say so. */
   async function tailor(): Promise<boolean> {
     setTailoring(true);
@@ -285,6 +327,7 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
         setCreditKept(data?.error?.creditKept === true);
         return false;
       }
+      setChoice(data?.choice === 'limit_or_depth' ? 'limit_or_depth' : null);
       // Inside the transition, so `pending` stays true until the server render
       // actually lands. router.refresh() returns void — it does not resolve
       // when the new page arrives — so clearing the flag straight after it put
@@ -746,6 +789,43 @@ export default function ApplicationView({ applicationId, isLatest, startTailor, 
                                   {w}
                                 </p>
                               ))}
+                              {/*
+                                * The two things they can have, as two buttons.
+                                *
+                                * The sentence above says what each costs; this
+                                * is where they say which. Neither is presented
+                                * as the recommendation — a page of one-line
+                                * entries is right for somebody whose limit is
+                                * a hard constraint and wrong for somebody who
+                                * wrote "one page" meaning "keep it tight", and
+                                * nothing in a resume tells those apart.
+                                */}
+                              {choice === 'limit_or_depth' && !busy ? (
+                                <div className="mt-3 flex flex-wrap items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => void answerChoice('thin')}
+                                    disabled={savingChoice}
+                                    className="rounded border border-rule-field px-3 py-1.5 text-[12.5px] text-ink-prose transition hover:border-accent hover:text-accent disabled:pointer-events-none disabled:text-ink-ghost"
+                                  >
+                                    Hold the limit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void answerChoice('depth')}
+                                    disabled={savingChoice}
+                                    className="rounded border border-rule-field px-3 py-1.5 text-[12.5px] text-ink-prose transition hover:border-accent hover:text-accent disabled:pointer-events-none disabled:text-ink-ghost"
+                                  >
+                                    Keep the detail
+                                  </button>
+                                  <span className="text-[11.5px] text-ink-faint">
+                                    {savingChoice ? 'Saving…' : 'Resumi will do that from now on.'}
+                                  </span>
+                                </div>
+                              ) : null}
+                              {choiceError ? (
+                                <p className="mt-2 text-[12px] leading-snug text-flag">{choiceError}</p>
+                              ) : null}
                               {resume.missingRequirements.length > 0 ? (
                                 <p className="mt-3 text-[12.5px] leading-snug text-flag">
                                   If you have touched any of these, say so below and it goes in. If not,

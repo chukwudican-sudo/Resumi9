@@ -79,6 +79,60 @@ export async function getUser(userId: string) {
   return row ?? null;
 }
 
+/** What somebody chose the last time a page limit cost them the detail. */
+export type PageChoice = 'thin' | 'depth' | null;
+
+/**
+ * Reads it, and survives the column not being there yet.
+ *
+ * Migrations here are applied by hand, so there is always a window between a
+ * deploy and the SQL. Everything else on this table is read through
+ * `db.select()`, which names every column in the schema — so this one is read
+ * on its own, and 42703 (undefined_column) is treated as "nobody has chosen",
+ * which is exactly what it means before 0014 lands. Only that one code: any
+ * other error is a real one and is not swallowed.
+ */
+export async function readPageChoice(userId: string, on: Executor = db): Promise<PageChoice> {
+  try {
+    const [row] = (await on.execute(sql`
+      select page_choice from ${users} where id = ${userId} limit 1
+    `)) as unknown as [{ page_choice: string | null } | undefined];
+    const value = row?.page_choice ?? null;
+    return value === 'thin' || value === 'depth' ? value : null;
+  } catch (err) {
+    if (isUndefinedColumn(err)) return null;
+    throw err;
+  }
+}
+
+/**
+ * Whether a thrown query error is postgres saying the column is not there.
+ *
+ * Down the `cause` chain, not off the top. Drizzle wraps the driver's error in
+ * a `DrizzleQueryError`, so `err.code` is undefined and the postgres `42703`
+ * is one level down — a check written against the top-level object compiles,
+ * reads correctly, and catches nothing. Found by running it against a database
+ * that genuinely lacked the column, which is the only way it shows.
+ */
+function isUndefinedColumn(err: unknown): boolean {
+  for (let at: unknown = err, depth = 0; at && depth < 5; at = (at as { cause?: unknown }).cause, depth += 1) {
+    if ((at as { code?: string }).code === '42703') return true;
+  }
+  return false;
+}
+
+/**
+ * Saves it. Throws if the column is not there, so the screen can say so.
+ *
+ * Deliberately not tolerant like the read: somebody pressing a button is owed
+ * the truth about whether it worked, and a save that quietly did nothing is
+ * the worse failure. Null clears the choice, which is how somebody asks to be
+ * asked again.
+ */
+export async function savePageChoice(userId: string, choice: PageChoice): Promise<void> {
+  await db.execute(sql`update ${users} set page_choice = ${choice} where id = ${userId}`);
+}
+
 export async function setOnboardingGoal(userId: string, stage: string, targetField: string) {
   await db.update(users).set({ stage, targetField }).where(eq(users.id, userId));
 }

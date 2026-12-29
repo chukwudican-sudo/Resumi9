@@ -447,12 +447,26 @@ export function pinNames(pins: readonly Pin[]): string {
   return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
 }
 
-export function pinnedOverLine(blocking: readonly Pin[], pages: number, target: number): string {
+export function pinnedOverLine(
+  blocking: readonly Pin[],
+  pages: number,
+  target: number,
+  /**
+   * Whether the limit is one the person set.
+   *
+   * This said "your rules ask for N" to everybody, including the majority who
+   * have written no rule about length — the app supplies its default and then
+   * attributes it to them. `limitPhrase` exists precisely to stop that and
+   * this sentence was bypassing it.
+   */
+  theirs = true,
+): string {
   const names = blocking.map((p) => p.label);
   const list = pinNames(blocking);
+  const asks = theirs ? `your rules ask for ${target}` : `Resumi keeps resumes to ${target}`;
   return (
     `You asked to keep ${list}. With ${names.length > 1 ? 'them' : 'it'} on the page this runs to ` +
-    `${pages} page${pages === 1 ? '' : 's'} and your rules ask for ${target} — ` +
+    `${pages} page${pages === 1 ? '' : 's'} and ${asks} — ` +
     `${names.length > 1 ? 'they are' : 'it is'} kept, so the page rule is the one that gives.`
   );
 }

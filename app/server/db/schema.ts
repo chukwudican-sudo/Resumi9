@@ -51,6 +51,21 @@ export const users = pgTable('users', {
   stage: text('stage'),
   targetField: text('target_field'),
 
+  /*
+   * `page_choice` exists on this table and is DELIBERATELY not declared here.
+   *
+   * Which they would rather have when the page limit and the detail on the
+   * page cannot both be had: 'thin' holds the limit, 'depth' runs over, null
+   * is somebody who has never been asked. See drizzle/0014_page_choice.sql.
+   *
+   * Left out because `getUser` is `db.select().from(users)`, and drizzle
+   * builds an explicit column list from this definition — so declaring a
+   * column the database does not have yet makes every query on this table
+   * fail with 42703, and `getUser` is on the path of every signed-in page.
+   * That would take the whole app down for the window between the deploy and
+   * Alex applying the migration. `readPageChoice` reads it on its own and
+   * tolerates its absence; it can move in here once 0014 is applied.
+   */
   plan: text('plan').notNull().default('free'),
   /** One credit is one generation. An entire interview costs one, regardless of length. */
   credits: integer('credits').notNull().default(10),

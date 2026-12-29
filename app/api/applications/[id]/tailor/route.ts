@@ -33,6 +33,7 @@ import {
   getProfile,
   getSupportingFacts,
   attemptInFlight,
+  readPageChoice,
   beginAttempt,
   endAttempt,
   refundCredit,
@@ -72,11 +73,20 @@ export async function POST(_request: Request, { params }: { params: { id: string
     return errorResponse({ type: 'auth', message: 'Your API key may be invalid or out of credits.' }, 500);
   }
 
-  const [record, profile, rules, user, supporting, lastVersion] = await Promise.all([
+  const [record, profile, rules, user, pageChoice, supporting, lastVersion] = await Promise.all([
     getApplication(userId, params.id),
     getProfile(userId),
     getActiveRules(userId),
     getUser(userId),
+    /*
+     * Which they would rather have when their page limit and the detail on
+     * their resume cannot both be had.
+     *
+     * Read here rather than taken off `user`, because the column is not in
+     * the drizzle table — see schema.ts. Its own read, which survives the
+     * migration not being applied yet.
+     */
+    readPageChoice(userId),
     // What they have answered that is not on the resume. Until now these were
     // written and never read: somebody answered three questions about their
     // achievements, paid a credit to re-tailor, and got the same resume back.
@@ -425,6 +435,12 @@ export async function POST(_request: Request, { params }: { params: { id: string
     at = 'fit';
     const fitted = await fitToPages(guarded.structure, {
       target: limit.target,
+      /*
+       * Which they would rather have when the limit and the detail on the page
+       * cannot both be had. Undefined is somebody who has never been asked, and
+       * the fitter stops short of a page of one-line entries for them.
+       */
+      thinToFit: pageChoice === null ? undefined : pageChoice === 'thin',
       // So an over-long warning says "your rules ask for" only when they did.
       targetIsTheirs: limit.theirs,
       // For ranking the skills lines. The model ranks entries; a skills line
@@ -554,6 +570,15 @@ export async function POST(_request: Request, { params }: { params: { id: string
     return NextResponse.json({
       resumeId,
       creditsLeft: remaining,
+      /*
+       * A decision the fitter could not make for them, when one came up.
+       *
+       * The limit was within reach and only by cutting every entry on the page
+       * back to a line, so the app ran over instead and is asking. Sent to the
+       * screen rather than stored: it is a standing preference, and once they
+       * answer it never needs asking again.
+       */
+      choice: fitted.choice ?? null,
     });
   } catch (error) {
     // Nothing was produced, so the credit goes back.

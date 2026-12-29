@@ -213,6 +213,28 @@ for (const { person, role, posting } of matrix) {
         'it came down and the warning does not say so',
       );
     }
+
+    /*
+     * And where the limit was within reach but only by stripping the page, it
+     * is offered rather than done — with the two options in the person's own
+     * terms, because which of them is right depends on whether their rule was
+     * a hard constraint or a preference for brevity.
+     */
+    if (fitted.choice === 'limit_or_depth') {
+      assert.ok(
+        fitted.warnings.some((w) => /single line/.test(w)),
+        'a choice was signalled and nothing said what it was',
+      );
+      for (const entry of [
+        ...((fitted.structure.experience as { bullets?: string[] }[]) ?? []),
+        ...((fitted.structure.projects as { bullets?: string[] }[]) ?? []),
+      ]) {
+        assert.ok(
+          (entry.bullets ?? []).length >= 2 || (entry.bullets ?? []).length === 0,
+          'nothing was thinned while the choice was still open',
+        );
+      }
+    }
   });
 
   test(`${where}: every entry that went is reported`, async () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fitToPages } from './fit';
+import { DEPTH_KEPT, fitToPages } from './fit';
 import type { CutTarget } from './provenance';
 import type { ResumeStructure } from './types';
 
@@ -1221,34 +1221,59 @@ const AT_THE_FLOOR: ResumeStructure = {
   ],
 };
 
-test('one page is reached by thinning entries rather than reported impossible', async () => {
+test('a page reachable only by stripping every entry is offered, not taken', async () => {
   /*
    * Eighteen lines to a page: at the floor this is 25 and runs to two, and
    * there is nothing left to drop — three jobs against a floor of three, two
    * projects against a floor of two, and no entry above two bullets. The only
    * way to one page is through the bullet floor.
    */
-  const result = await fitToPages(AT_THE_FLOOR, {
-    target: 1,
-    targetIsTheirs: true,
-    cuts: [],
-    posting: 'Rust, Go, React, PostgreSQL, AWS.',
-    measure: andSkills(18),
-    affords: always,
-  });
+  const at = (thinToFit?: boolean) =>
+    fitToPages(AT_THE_FLOOR, {
+      target: 1,
+      targetIsTheirs: true,
+      cuts: [],
+      posting: 'Rust, Go, React, PostgreSQL, AWS.',
+      // 18 lines is partial thinning and still two pages here; only 15 — one
+      // bullet on every entry — is one.
+      measure: andSkills(16),
+      affords: always,
+      thinToFit,
+    });
 
-  assert.equal(result.pages, 1, 'the page rule is met');
-  assert.deepEqual(result.warnings, [], 'so there is nothing to warn about');
+  /*
+   * Nobody has been asked, so nobody is handed a page of one-line entries.
+   * One page IS reachable here and the app knows it — it compiled that version
+   * to find out — and holding the limit costs every entry on the page. Which
+   * of those two somebody wants depends on whether "one page" was a hard
+   * constraint or a preference for brevity, and the app cannot tell.
+   */
+  const unasked = await at(undefined);
+  assert.equal(unasked.pages, 2, 'it runs over rather than stripping the page unasked');
+  assert.equal(unasked.choice, 'limit_or_depth', 'and the screen is told there is a choice');
+  assert.match(unasked.warnings.join(' '), /only by cutting every entry on it back to a single line/);
+  assert.doesNotMatch(unasked.log.join(' '), /single bullet/, 'nothing was stripped');
+
+  // And with the answer, it does what they asked.
+  const held = await at(true);
+  assert.equal(held.pages, 1, 'the limit is held');
+  assert.equal(held.choice, null, 'nothing left to ask');
   assert.deepEqual(
-    result.structure.experience.map((e) => e.org),
+    held.structure.experience.map((e) => e.org),
     ['One', 'Two', 'Three'],
-    'and no job was dropped to get there',
+    'and no job was dropped to get there — the job floor is on no rung',
   );
-  assert.deepEqual(result.structure.projects.map((p) => p.name), ['Alpha', 'Beta']);
-  for (const entry of [...result.structure.experience, ...result.structure.projects]) {
+  // The project floor and the bullet floor have both given by this point.
+  assert.equal(held.structure.projects.length, 1);
+  for (const entry of [...held.structure.experience, ...held.structure.projects]) {
     assert.ok((entry.bullets ?? []).length > 0, `${JSON.stringify(entry)} kept no bullets`);
   }
-  assert.match(result.log.join(' '), /down to a single bullet/, 'and the thinning is said out loud');
+  assert.match(held.log.join(' '), /down to a single bullet/, 'and the thinning is said out loud');
+
+  // The other answer is the one the app takes on its own, and says why.
+  const deep = await at(false);
+  assert.equal(deep.pages, 2);
+  assert.equal(deep.choice, 'limit_or_depth');
 });
 
 test('the bullet floor holds whenever the page can be reached without it', async () => {
@@ -1473,6 +1498,7 @@ test('and the bullet floor still gives when dropping one is not enough', async (
     posting: 'Rust, Go, React, PostgreSQL, AWS.',
     measure: andSkills(18),
     affords: always,
+    thinToFit: true,
   });
 
   assert.equal(result.pages, 1, 'the page rule is still met');
@@ -1572,6 +1598,9 @@ test('a promise kept at the cost of the whole page says so', async () => {
     pinned: [{ place: 'experience', text: 'Droady', label: 'Droady' }],
     measure: onlyWithout,
     affords: always,
+    // They have said they would rather hold the limit, so the page is thinned
+    // — and what the promise cost in order to do it is what this reports.
+    thinToFit: true,
   });
 
   assert.equal(result.pages, 1, 'the rule is met');
@@ -1595,4 +1624,101 @@ test('a pin that costs the page nothing is still not mentioned', async () => {
   });
 
   assert.deepEqual(result.warnings, []);
+});
+
+test('the strongest entries keep their detail when the rest are thinned', async () => {
+  /*
+   * The middle rung, and the reason there is one.
+   *
+   * A page of one-line entries is not what the bullet floor is for — the floor
+   * is there because a reader learns more from detail on what stayed. That
+   * argument does not stop applying when the limit is tight; it stops applying
+   * to every entry equally. So the entries this employer asked for most keep
+   * what they say and the rest become a line each.
+   *
+   * Eighteen lines a page is where that rung is the one that fits: the floors
+   * are 23, dropping the weakest project reaches 19, and thinning all but the
+   * strongest three reaches 18.
+   */
+  const result = await fitToPages(AT_THE_FLOOR, {
+    target: 1,
+    targetIsTheirs: true,
+    cuts: [],
+    posting: 'Rust, Go, React, PostgreSQL, AWS.',
+    measure: andSkills(18),
+    affords: always,
+  });
+
+  assert.equal(result.pages, 1, 'the limit is met');
+  assert.equal(result.choice, null, 'and without asking them anything');
+  const entries = [...result.structure.experience, ...result.structure.projects];
+  /*
+   * A floor on how many keep their detail, not a quota. The walk-back looks
+   * for the fewest cuts that reach the page, so where thinning one entry is
+   * enough, four keep theirs — `DEPTH_KEPT` is the guarantee, not the target.
+   */
+  const deep = entries.filter((e) => (e.bullets ?? []).length >= 2).length;
+  assert.ok(deep >= DEPTH_KEPT, `only ${deep} entries kept their detail, expected at least ${DEPTH_KEPT}`);
+  assert.ok(
+    entries.some((e) => (e.bullets ?? []).length === 1),
+    'and the rest are a line each',
+  );
+  // Never an empty heading, whatever the limit costs.
+  for (const entry of entries) assert.ok((entry.bullets ?? []).length > 0);
+});
+
+test('an offer is only made when holding the limit is actually possible', async () => {
+  /*
+   * "It can be made to fit" is not a sentence to write on a resume that
+   * cannot. The gated rung is compiled either way — measuring costs a compile
+   * and changes nothing, and it is the whole difference between an offer and
+   * a guess. Here nothing fits at any depth, so there is nothing to offer and
+   * the honest failure wording stands.
+   */
+  const result = await fitToPages(RESUME, {
+    target: 1,
+    cuts: [cut('job four'), cut('kudi four')],
+    measure: async () => 2,
+    affords: always,
+  });
+
+  assert.equal(result.choice, null, 'no choice was available, so none is offered');
+  assert.doesNotMatch(result.warnings.join(' '), /can be made to fit/);
+  assert.match(result.warnings.join(' '), /will not fit/);
+});
+
+test('a two-page limit is honoured as that person set it', async () => {
+  /*
+   * The limit is whatever their own rules say and the app never assumes one.
+   * Same resume, same meter, three different people: one with a one-page rule,
+   * one with two, one with none at all — who gets Resumi's own default and is
+   * told so in those words rather than being quoted a rule they never wrote.
+   */
+  const at = (target: number, theirs: boolean) =>
+    fitToPages(AT_THE_FLOOR, {
+      target,
+      targetIsTheirs: theirs,
+      cuts: [],
+      posting: 'Rust, Go, React, PostgreSQL, AWS.',
+      measure: andSkills(13),
+      affords: always,
+    });
+
+  const onePage = await at(1, true);
+  const twoPages = await at(2, true);
+  assert.ok(onePage.pages !== null && twoPages.pages !== null);
+  assert.ok(
+    twoPages.pages <= 2 && (onePage.pages ?? 0) >= (twoPages.pages ?? 0),
+    `one-page rule reached ${onePage.pages}, two-page rule reached ${twoPages.pages}`,
+  );
+  // A two-page person keeps more of their resume than a one-page person.
+  assert.ok(
+    bulletsOf(twoPages.structure).length >= bulletsOf(onePage.structure).length,
+    'the tighter limit should not keep more',
+  );
+
+  const theirs = await at(1, true);
+  const ours = await at(1, false);
+  assert.match(theirs.warnings.concat(theirs.log).join(' '), /your rules/);
+  assert.doesNotMatch(ours.warnings.concat(ours.log).join(' '), /your rules/);
 });

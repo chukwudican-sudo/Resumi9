@@ -126,6 +126,22 @@ const MIN_SKILL_LINES = 3;
  */
 export const MAX_SKILL_LINES = 5;
 
+/**
+ * How many entries keep their depth when the bullet floor has to give.
+ *
+ * Three. The floor exists because a page where every role is one line teaches
+ * a reader less than a shorter page with real detail on what stayed — and that
+ * argument does not stop applying the moment the page rule cannot be met. It
+ * just stops applying to everything equally: the two or three entries this
+ * employer asked for most are the ones worth reading in full, and the rest can
+ * be a line each.
+ *
+ * Spent experience-first, so a shape at the floors keeps its two strongest
+ * roles and its strongest project. A role is the harder thing to replace on a
+ * resume and the floors already single experience out for protection.
+ */
+export const DEPTH_KEPT = 3;
+
 export interface FitOptions {
   /** How many pages it may run to. From the person's rules; two by default. */
   target: number;
@@ -172,6 +188,19 @@ export interface FitOptions {
    * "not measured" instead of to a dead request.
    */
   affords: () => boolean;
+  /**
+   * What this person chose the last time the page rule and the detail on the
+   * page could not both be had.
+   *
+   * `true` — hold the limit, however thin the page gets. `false` — keep the
+   * detail and run a page over. **Undefined is not a default, it is a person
+   * who has never been asked**, and it is the common case: the app stops
+   * short of a page of one-line entries, runs over, and says what the two
+   * options are. Shipping the thin version unasked is the thing this exists
+   * to stop — it is their resume and their rule, and only they know which of
+   * the two they meant.
+   */
+  thinToFit?: boolean;
 }
 
 export interface FitResult {
@@ -180,6 +209,16 @@ export interface FitResult {
   pages: number | null;
   log: string[];
   warnings: string[];
+  /**
+   * A decision only the person can make, when one came up.
+   *
+   * Prose in `warnings` is for reading; this is for the screen to act on. The
+   * app stopped short of a page of one-line entries and ran over the limit
+   * instead — both outcomes are defensible and which is right depends on
+   * whose resume it is, so it is offered rather than guessed. Null whenever
+   * nothing was in question.
+   */
+  choice?: 'limit_or_depth' | null;
   /**
    * Whole entries this took off, kept as they were.
    *
@@ -305,6 +344,14 @@ function usableCuts(
    * experience in a workplace in life"*. That floor does not give.
    */
   minProjects: number = MIN_PROJECTS,
+  /**
+   * How many of the strongest entries keep `MIN_BULLETS` regardless.
+   *
+   * Only meaningful when `minBullets` is below the floor. Zero means the
+   * thinning applies to everything, which is the last thing the app will do
+   * and never without the person having asked for it — see `fitToPages`.
+   */
+  protectStrongest = 0,
 ): { cuts: ResolvedCut[]; ranked: number } {
   // Working copies, so the simulation can spend bullets as it goes and know
   // what each entry has left by the time a later cut asks.
@@ -475,11 +522,47 @@ function usableCuts(
     return section === 'projects' && byTech ? byTech(left) : left;
   };
 
-  // Bullets, down to the floor. Nothing here can empty an entry.
+  /*
+   * The entries whose detail is worth keeping when the floor has to give.
+   *
+   * Taken from the strongest end of the order the app already drops entries
+   * in — `byTech` for projects, date order for jobs — rather than from a new
+   * score of its own. There is no cross-section ranking to appeal to, so the
+   * protection is spent a role at a time, experience first, which on a shape
+   * at the floors keeps the two strongest roles and the strongest project.
+   */
+  const keepsDepth: Record<Section, Set<number>> = { experience: new Set(), projects: new Set() };
+  if (minBullets < MIN_BULLETS && protectStrongest > 0) {
+    const pools: Record<Section, number[]> = {
+      experience: [...dropOrder('experience')].reverse(),
+      projects: [...dropOrder('projects')].reverse(),
+    };
+    let left = protectStrongest;
+    while (left > 0 && (pools.experience.length || pools.projects.length)) {
+      for (const section of SECTIONS) {
+        if (left <= 0) break;
+        const next = pools[section].shift();
+        if (next === undefined) continue;
+        keepsDepth[section].add(next);
+        left -= 1;
+      }
+    }
+  }
+
+  /*
+   * Bullets, down to the floor. Nothing here can empty an entry.
+   *
+   * Walked in `dropOrder` rather than plain date order, so the bullets that go
+   * first belong to the entry this posting asks for least. It used to walk the
+   * section from the end, which for projects ignored the one relevance signal
+   * the app has — the tech line — and took the newest project's detail before
+   * an older one the employer never mentioned.
+   */
   for (const section of SECTIONS) {
-    for (const i of weakestFirst(section)) {
+    for (const i of dropOrder(section)) {
       const list = remaining[section][i];
-      while (list.length > minBullets) {
+      const floorHere = keepsDepth[section].has(i) ? MIN_BULLETS : minBullets;
+      while (list.length > floorHere) {
         usable.push({ section, index: i, text: list[list.length - 1] });
         list.pop();
       }
@@ -941,9 +1024,31 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
    * The JOB floor is not on this ladder at any rung, and the third line above
    * is why it does not need to be: one page was reachable with all three jobs.
    */
+  /*
+   * Each rung has to include everything the one before it offered, or the
+   * ladder is not a ladder. Written as independent relaxations it was not:
+   * dropping a project takes four lines off this shape and thinning two
+   * entries takes two, so the "partial thinning" rung was LESS aggressive
+   * than the rung before it and could never be the one that fit. Every rung
+   * now carries the project drop and only adds to it.
+   *
+   * Rungs past the second are a page of one-line entries, and that is not the
+   * app's call to make. See `thinToFit`: without an answer the ladder stops,
+   * the resume runs over, and the two options are put to the person.
+   */
+  let askedToChoose = false;
   for (const rung of [
     // A whole project, and every entry left still readable.
-    { minBullets: MIN_BULLETS, minProjects: 1, thins: false },
+    { minBullets: MIN_BULLETS, minProjects: MIN_PROJECTS - 1, protect: 0, thins: false, consent: false },
+    /*
+     * Then the detail on everything but the entries this employer asked for
+     * most. Not a page of one-liners — three entries keep what they say and
+     * the rest become a line each, which is the trade the bullet floor is
+     * there to make rather than a surrender of it.
+     */
+    { minBullets: 1, minProjects: MIN_PROJECTS - 1, protect: DEPTH_KEPT, thins: true, consent: false },
+    // Past here every entry on the page is one line. Only if they said so.
+    { minBullets: 1, minProjects: MIN_PROJECTS - 1, protect: 0, thins: true, consent: true },
     /*
      * Then depth, with the project floor back where it was.
      *
@@ -954,14 +1059,11 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
      * cuts were available, so the walk-back took them, and nothing was gained
      * for it — the page was already reached.
      */
-    { minBullets: 1, minProjects: MIN_PROJECTS, thins: true },
-    // And both, where neither alone will do.
-    { minBullets: 1, minProjects: 1, thins: true },
   ]) {
     if (attempt !== null && attempt.pages <= opts.target) break;
     if (!opts.affords()) break;
     const wider = spendable(
-      usableCuts(structure, opts.cuts, opts.posting ?? '', rung.minBullets, rung.minProjects).cuts,
+      usableCuts(structure, opts.cuts, opts.posting ?? '', rung.minBullets, rung.minProjects, rung.protect).cuts,
     );
     if (wider.length <= (attempt?.cuts.length ?? 0)) continue;
     const tried = await takeAll(wider);
@@ -979,9 +1081,22 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
      * land inside the rule.
      */
     if (tried.pages > opts.target) continue;
+    /*
+     * A rung that strips the whole page is theirs to authorise, not ours —
+     * but it is MEASURED either way, and that is the difference between an
+     * offer and a guess. Without compiling it the app cannot know whether
+     * holding the limit is even possible, and "it can be made to fit" is not
+     * a sentence to write on a resume that cannot. Measuring costs a compile
+     * and changes nothing; only saving it needs their answer.
+     */
+    if (rung.consent && opts.thinToFit !== true) {
+      askedToChoose = true;
+      break;
+    }
     attempt = tried;
     thinned = rung.thins;
     projectFloorGave = rung.minProjects < MIN_PROJECTS;
+    askedToChoose = false;
     break;
   }
 
@@ -1001,6 +1116,23 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
    * a sentence naming what somebody asked to keep is one they will act on, and
    * it has to be true before it is useful.
    */
+  /**
+   * The two things they can have, said plainly, with neither chosen for them.
+   *
+   * Deliberately not a recommendation. A page of one-line entries is right
+   * for somebody whose rule is the hard constraint — a form that will not
+   * take two pages, an employer who said one — and wrong for somebody who
+   * wrote "one page" meaning "keep it tight". The app cannot tell those apart
+   * and has no business guessing, so it says what each costs and stops.
+   */
+  const offerLine = (atPages: number) =>
+    `${limitPhrase(opts.target, opts.targetIsTheirs ?? false)[0].toUpperCase()}${limitPhrase(
+      opts.target,
+      opts.targetIsTheirs ?? false,
+    ).slice(1)}, and this runs to ${pagesWord(atPages)}. It can be made to fit, but only by cutting ` +
+    `every entry on it back to a single line. Hold the limit and lose the detail, or keep the detail ` +
+    `and run over — tell Resumi which you would rather have and it will do that from now on.`;
+
   const pinsDecide = async (): Promise<boolean> => {
     if (!pinned.length || all.cuts.length === cuts.length || !opts.affords()) return false;
     const freed = await opts.measure(applyCuts(structure, all.cuts));
@@ -1030,9 +1162,11 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
     return {
       ...unchanged,
       pages,
+      choice: askedToChoose ? 'limit_or_depth' : null,
       warnings: [
+        ...(askedToChoose ? [offerLine(pages)] : []),
         blamePins
-          ? `${tooLong} ${pinnedOverLine(pinned, pages, opts.target)}`
+          ? `${tooLong} ${pinnedOverLine(pinned, pages, opts.target, opts.targetIsTheirs ?? false)}`
           : `${tooLong} Even cutting everything least relevant to this posting, it will not fit — there is too much on it. ` +
             `Allow ${pagesWord(pages)}, or take something off yourself.`,
       ],
@@ -1093,13 +1227,17 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
    * the app describing a document it threw away.
    */
   const short: string[] = [];
-  if (best.pages > opts.target) {
+  if (best.pages > opts.target && askedToChoose) {
+    // There IS a way to hold the limit and it costs the whole page. That is a
+    // decision, not a failure, so it does not get the failure wording.
+    short.push(offerLine(best.pages));
+  } else if (best.pages > opts.target) {
     const came = `This came down from ${pagesWord(pages)} to ${pagesWord(best.pages)}, and ${limitPhrase(
       opts.target,
       opts.targetIsTheirs ?? false,
     )}.`;
     const why = (await pinsDecide())
-      ? pinnedOverLine(pinned, best.pages, opts.target)
+      ? pinnedOverLine(pinned, best.pages, opts.target, opts.targetIsTheirs ?? false)
       : `Everything least relevant to this posting is already off, so ${pagesWord(best.pages)} is the shortest it reaches ` +
         'without taking out something you have not asked to lose.';
     short.push(`${came} ${why}`);
@@ -1162,6 +1300,7 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
     pages: best.pages,
     log: [...capLog, ...thinLog, ...describe(best.cuts, opts.target)],
     warnings: [...short, ...pinCost],
+    choice: askedToChoose ? 'limit_or_depth' : null,
     // Read off the ORIGINAL structure, by the position each cut recorded, so
     // what is kept is the entry as the reader would have seen it.
     // Entries only. A skills line is not something anybody asks to have put

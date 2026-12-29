@@ -18,6 +18,7 @@ import {
   restoreResumeVersion as restoreResumeVersionRow,
   setApplicationStatus as setApplicationStatusRow,
   saveContactDetails as saveContactRow,
+  savePageChoice as savePageChoiceRow,
   saveMasterResume,
   saveSkillGroups,
   setOnboardingGoal as setGoalRow,
@@ -87,6 +88,37 @@ export async function saveLocale(locale: string) {
   if (!isKnownLocale(locale)) throw new Error(`Unknown locale: ${locale}`);
   await setUserLocale(userId, locale);
   revalidatePath('/account');
+}
+
+/**
+ * Which they would rather have when their page limit and the detail on their
+ * resume cannot both be had.
+ *
+ * Saved rather than asked each time, because it is a standing preference about
+ * their own resumes and being asked the same question on every tailor is its
+ * own kind of broken. `null` clears it, which is how somebody asks to be put
+ * back to being offered the choice.
+ *
+ * Returns a plain result instead of throwing, because the column is applied by
+ * hand: between a deploy and the migration a save genuinely cannot work, and
+ * somebody pressing a button is owed that rather than a silent no-op. See
+ * repository/readPageChoice for the other half.
+ */
+export async function savePageChoice(
+  choice: 'thin' | 'depth' | null,
+): Promise<{ saved: boolean; message?: string }> {
+  const userId = await requireUserId();
+  if (choice !== null && choice !== 'thin' && choice !== 'depth') {
+    throw new Error(`Unknown page choice: ${String(choice)}`);
+  }
+  try {
+    await savePageChoiceRow(userId, choice);
+  } catch (err) {
+    console.error('[Resumi9] Could not save a page choice:', err);
+    return { saved: false, message: 'That could not be saved just now. Your resume is unchanged.' };
+  }
+  revalidatePath('/applications');
+  return { saved: true };
 }
 
 /**

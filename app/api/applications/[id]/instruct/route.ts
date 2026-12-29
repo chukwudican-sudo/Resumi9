@@ -23,6 +23,7 @@ import { surfaceRepairs, validateTailored, withoutUndoneClaims } from '../../../
 import type { ResumeStructure } from '../../../../lib/types';
 import { requireUserId } from '../../../../server/auth';
 import {
+  readPageChoice,
   beginAttempt,
   countInstructedSince,
   endAttempt,
@@ -121,7 +122,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
    */
   const wholeResume = body.wholeResume === true || body.scope === 'all';
 
-  const [record, current, rules, user, spent, supporting, profile] = await Promise.all([
+  const [record, current, rules, user, spent, supporting, profile, pageChoice] = await Promise.all([
     getApplication(userId, params.id),
     getLatestResume(userId, params.id),
     getActiveRules(userId),
@@ -139,6 +140,12 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     getSupportingFacts(userId),
     // For what could come back: an entry they have but this page does not.
     getProfile(userId),
+    /*
+     * Which they would rather have when their page limit and the detail on
+     * their resume cannot both be had. Its own read: the column is not in the
+     * drizzle table, and this survives the migration not being applied yet.
+     */
+    readPageChoice(userId),
   ]);
 
   if (!record) return errorResponse({ type: 'generic', message: 'Application not found.' }, 404);
@@ -313,6 +320,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     const fitted = await fitToPages(restored, {
       target: limit().target,
       targetIsTheirs: limit().theirs,
+      thinToFit: pageChoice === null ? undefined : pageChoice === 'thin',
       cuts: [],
       posting: postingText,
       pinned: pins,
@@ -346,7 +354,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       pins,
       mode: 'instructed',
     });
-    return { resumeId, editsLeft: FREE_EDITS - spent - 1 };
+    return { resumeId, editsLeft: FREE_EDITS - spent - 1, choice: fitted.choice ?? null };
   }
 
   if (restore && restore.only) {
@@ -399,7 +407,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       mode: 'instructed',
     });
     await finished();
-    return NextResponse.json({ resumeId, editsLeft: FREE_EDITS - spent - 1 });
+    // No fitter ran on this path, so there is nothing to ask about.
+    return NextResponse.json({ resumeId, editsLeft: FREE_EDITS - spent - 1, choice: null });
   }
 
   /*
@@ -422,6 +431,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
   if (fit && fit.only) {
     const fitted = await fitToPages(structure, {
       target: fit.target,
+      thinToFit: pageChoice === null ? undefined : pageChoice === 'thin',
       // The number came from the person, not from the app's reading of a rule.
       targetIsTheirs: true,
       cuts: [],
@@ -472,7 +482,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       mode: 'instructed',
     });
     await finished();
-    return NextResponse.json({ resumeId, editsLeft: FREE_EDITS - spent - 1 });
+    return NextResponse.json({ resumeId, editsLeft: FREE_EDITS - spent - 1, choice: fitted.choice ?? null });
   }
 
   /*
@@ -1108,6 +1118,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     return NextResponse.json({
       resumeId,
       editsLeft: FREE_EDITS - spent - 1,
+      // The fitter only runs on an edit that restored something, so the model
+      // path has nothing to ask about. Said rather than left undefined.
+      choice: null,
       ...(held.frozen.length ? { held: { frozen: held.frozen, instruction } } : {}),
     });
   } catch (error) {
