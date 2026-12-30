@@ -54,11 +54,48 @@ const SET_PHRASES = new Set([
   'in person', 'in house', 'in time', 'on demand', 'in real', 'at once',
 ]);
 
-/** The offending pair, e.g. "and by", or null when the sentence joins cleanly. */
+/*
+ * Words a sentence cannot end on, or put a comma straight after.
+ *
+ * Two more real bullets, both a clause cut from the end or the middle of a
+ * list: "…closed an injection gap in the" — a sentence ending on "the" — and
+ * "…gates every release on, page fit and posting coverage", where the first
+ * item of "on honesty, page fit and posting coverage" was cut and left the
+ * preposition holding a comma. The pair test above never saw either: one has
+ * no second word, and the other has punctuation between the two.
+ */
+const DETERMINERS = new Set(['its', 'their', 'his', 'her', 'our', 'your', 'my', 'this', 'these', 'those', 'each', 'every', 'both', 'either', 'neither']);
+
+const bare = (word: string) => word.toLowerCase().replace(/^[^a-z]+|[^a-z]+$/g, '');
+
+/**
+ * The offending words, e.g. "and by", "ends on the", "on,", or null when the
+ * sentence reads.
+ */
 export function brokenJoin(sentence: string): string | null {
   const raw = (sentence ?? '').split(/\s+/).filter(Boolean);
   const lower = (sentence ?? '').toLowerCase();
+
+  /*
+   * Ending on a word that needs something after it.
+   *
+   * Not a preposition. "…the features the model actually leaned on" is good
+   * English — a stranded preposition — and a fixture profile written by hand
+   * had exactly that sentence. An article, a conjunction, a relative word or
+   * a determiner cannot end a sentence; a preposition can, and the cut that
+   * leaves one dangling is already stripped by withoutSpan.
+   */
+  const last = bare(raw[raw.length - 1] ?? '');
+  if (last && (CONJ.has(last) || REL.has(last) || ART.has(last) || DETERMINERS.has(last))) {
+    return `ends on "${last}"`;
+  }
+
   for (let i = 0; i < raw.length - 1; i += 1) {
+    // A preposition or article straight before a comma: "on, page fit".
+    if (/[,;:]$/.test(raw[i])) {
+      const w = bare(raw[i]);
+      if (PREP.has(w) || ART.has(w) || DETERMINERS.has(w)) return `${w}${raw[i].slice(-1)}`;
+    }
     // Punctuation after the first word means they are not really touching.
     if (/[,;:.()\[\]"'!?—–-]$/.test(raw[i])) continue;
     const a = raw[i].toLowerCase().replace(/^[^a-z]+|[^a-z]+$/g, '');
@@ -90,4 +127,21 @@ export function brokenJoin(sentence: string): string | null {
     }
   }
   return null;
+}
+
+/** Whether a word is a function word — one of the joiners above. */
+export function isFunctionWord(word: string): boolean {
+  const w = bare(word);
+  return CONJ.has(w) || REL.has(w) || ART.has(w) || PREP.has(w) || DETERMINERS.has(w);
+}
+
+/** Whether a word opens a noun phrase: an article or a determiner. */
+export function opensNounPhrase(word: string): boolean {
+  const w = bare(word);
+  return ART.has(w) || DETERMINERS.has(w);
+}
+
+/** Whether a word is a preposition. */
+export function isPreposition(word: string): boolean {
+  return PREP.has(bare(word));
 }

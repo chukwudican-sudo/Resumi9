@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEPTH_KEPT, fitToPages } from './fit';
+import { cappedSkills, DEPTH_KEPT, fitToPages } from './fit';
 import type { CutTarget } from './provenance';
 import type { ResumeStructure } from './types';
 
@@ -1721,4 +1721,71 @@ test('a two-page limit is honoured as that person set it', async () => {
   const ours = await at(1, false);
   assert.match(theirs.warnings.concat(theirs.log).join(' '), /your rules/);
   assert.doesNotMatch(ours.warnings.concat(ours.log).join(' '), /your rules/);
+});
+
+/*
+ * ---------------------------------------------------------------------------
+ * Their first skills line survives the page.
+ *
+ * skillsFor guarantees a person's first group a line. On a real re-tailor the
+ * fitter then needed one line back and dropped the line that answered the
+ * posting least — Languages, the guaranteed one. "Dropped 1 skills line to fit
+ * one page: Languages", one step after it was promised.
+ * ---------------------------------------------------------------------------
+ */
+
+const FOUR_LINES: ResumeStructure = {
+  ...AT_THE_FLOOR,
+  skills: [
+    { category: 'Languages', items: 'Python, SQL, Go, Rust' },
+    { category: 'Databases', items: 'PostgreSQL, Database Design, Data Modeling, Indexing, Replication, Backups' },
+    { category: 'Data', items: 'Data Pipelines, Data Integration, Airflow, dbt, Spark, Kafka' },
+    { category: 'Tools', items: 'Data Governance, Git, Docker, Jira, Linux, Postman' },
+  ],
+};
+const DB_POSTING = 'Database analyst. Database design, data modeling, data integration, data pipelines, data governance.';
+
+test('the protected skills line is never the one dropped', async () => {
+  // One line has to go. Unprotected, it is Languages — the line the posting
+  // names nothing from.
+  const unprotected = await fitToPages(FOUR_LINES, {
+    target: 1, cuts: [], posting: DB_POSTING, measure: andSkills(23), affords: always,
+  });
+  assert.ok(!(unprotected.structure.skills ?? []).some((g) => g.category === 'Languages'), 'the test needs Languages to be the weakest line');
+
+  const kept = await fitToPages(FOUR_LINES, {
+    target: 1, cuts: [], posting: DB_POSTING, measure: andSkills(23), affords: always, keepSkillLine: 'Languages',
+  });
+  const lines = (kept.structure.skills ?? []).map((g) => g.category);
+  assert.ok(lines.includes('Languages'), `Languages was dropped: ${lines.join(', ')}`);
+  assert.equal(kept.pages, 1, 'and the page is still met — another line gave instead');
+});
+
+test('the cap never drops the protected line either', () => {
+  // The extra line answers the posting once; Languages answers it not at all,
+  // so without protection Languages is the one the cap takes.
+  const five = { ...FOUR_LINES, skills: [...(FOUR_LINES.skills ?? []), { category: 'Governance', items: 'Data Governance' }] };
+  const unprotected = cappedSkills(five, DB_POSTING, [], 4);
+  assert.ok(!(unprotected.structure.skills ?? []).some((g) => g.category === 'Languages'), 'the test needs Languages to be the weakest');
+  const capped = cappedSkills(five, DB_POSTING, [], 4, 'Languages');
+  assert.ok((capped.structure.skills ?? []).some((g) => g.category === 'Languages'));
+  assert.equal((capped.structure.skills ?? []).length, 4);
+});
+
+test('no skill term is cut on its own to make room — a whole unprotected line goes instead', async () => {
+  /*
+   * Term-by-term shortening was tried and taken out: the search keeps the
+   * shortest prefix of cuts, so early cuts ride along with every later one,
+   * and on a real re-tailor it stripped PostgreSQL and SQL off a Database
+   * Analyst resume to make room for dropping two jobs. What survives on the
+   * page is whole lines, the protected one always among them.
+   */
+  const result = await fitToPages(FOUR_LINES, {
+    target: 1, cuts: [], posting: DB_POSTING, measure: andSkills(23), affords: always, keepSkillLine: 'Languages',
+  });
+  for (const line of result.structure.skills ?? []) {
+    const before = (FOUR_LINES.skills ?? []).find((g) => g.category === line.category)!;
+    assert.equal(line.items, before.items, `${line.category} was shortened term by term`);
+  }
+  assert.doesNotMatch(result.log.join(' '), /off Technical Skills to fit/);
 });

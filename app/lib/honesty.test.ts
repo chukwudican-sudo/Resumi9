@@ -1192,11 +1192,99 @@ test('a cut never leaves a broken join, on any fixture profile', async () => {
         if (at === -1) continue;
         const claim = 'cross-functional stakeholder alignment';
         const rewrite = [...words.slice(0, at), 'and', claim, ...words.slice(at)].join(' ');
-        const back = withoutSpan(rewrite, claim) ?? own;
+        // A declined cut prints their own sentence, which is never checked —
+        // so only what a cut actually produced is.
+        const back = withoutSpan(rewrite, claim);
         tried += 1;
-        assert.equal(brokenJoin(back), null, `${person.name}: "${back}"`);
+        if (back) assert.equal(brokenJoin(back), null, `${person.name}: "${back}"`);
       }
     }
   }
   assert.ok(tried >= 30, `only ${tried} bullets were exercised`);
+});
+
+test('a cut that takes the end of a sentence, or the first item of a list, is declined', () => {
+  // Invented, with the shapes of two real ones.
+  assert.equal(
+    withoutSpan(
+      'Wrote a single-pass escaping function that closed an injection gap in the report generator',
+      'report generator',
+    ),
+    null,
+  );
+  assert.equal(
+    withoutSpan('Built a harness that gates every release on honesty, page fit and posting coverage', 'honesty'),
+    null,
+  );
+});
+
+test('across every fixture profile, an end cut or a list cut always reads', async () => {
+  const { PEOPLE } = await import('./fixtures/people');
+  const { brokenJoin } = await import('./grammar');
+  let tried = 0;
+  for (const person of PEOPLE) {
+    for (const entry of [...(person.profile.experience ?? []), ...(person.profile.projects ?? [])]) {
+      for (const own of entry.bullets ?? []) {
+        const words = own.replace(/[.]$/, '').split(' ');
+        if (words.length < 6) continue;
+        // The last two words, as if they were the unsupported part.
+        const endCut = words.slice(-2).join(' ');
+        const back = withoutSpan(own, endCut);
+        if (back) assert.equal(brokenJoin(back), null, `${person.name} (end cut): "${back}"`);
+        // A first list item after a preposition, as if it were unsupported.
+        const at = words.findIndex((w, i) => i > 1 && /^(on|with|through|of|for)$/i.test(w));
+        if (at !== -1 && at < words.length - 2) {
+          const listed = [...words.slice(0, at + 1), 'stakeholder-alignment,', ...words.slice(at + 1)].join(' ');
+          const cut = withoutSpan(listed, 'stakeholder-alignment');
+          if (cut) assert.equal(brokenJoin(cut), null, `${person.name} (list cut): "${cut}"`);
+        }
+        tried += 1;
+      }
+    }
+  }
+  assert.ok(tried >= 30, `only ${tried} bullets were exercised`);
+});
+
+test('a cut that takes the noun out of a noun phrase is declined', () => {
+  // Invented, with the shape of a real one: "a single-pass in the" — the
+  // adjective left behind, the noun it described cut away.
+  assert.equal(
+    withoutSpan(
+      'Closed a reporting gap by writing a single-pass validation script that checks every export in the nightly pipeline',
+      'validation script that checks every export',
+    ),
+    null,
+  );
+  // Removing a whole prepositional phrase is the ordinary clean cut.
+  assert.equal(
+    withoutSpan('Built a status dashboard with live alerts for the operations team every morning', ' with live alerts'),
+    'Built a status dashboard for the operations team every morning',
+  );
+});
+
+test('across every fixture profile, cutting a noun never leaves its adjective stranded', async () => {
+  const { PEOPLE } = await import('./fixtures/people');
+  let tried = 0;
+  for (const person of PEOPLE) {
+    for (const entry of [...(person.profile.experience ?? []), ...(person.profile.projects ?? [])]) {
+      for (const own of entry.bullets ?? []) {
+        const words = own.split(' ');
+        // "a/an/the <word> <noun> <preposition>": cut the noun.
+        for (let i = 0; i + 3 < words.length; i += 1) {
+          if (!/^(a|an|the)$/i.test(words[i]) || !/^(in|on|for|of|to|with|by|from)$/i.test(words[i + 3])) continue;
+          const back = withoutSpan(own, words[i + 2]);
+          tried += 1;
+          // Declined, or a sentence where the adjective now leads straight
+          // into a preposition is exactly what must not come back.
+          if (back) {
+            assert.ok(
+              !new RegExp(`\\b${words[i]} ${words[i + 1].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} ${words[i + 3]}\\b`).test(back),
+              `${person.name}: "${back}"`,
+            );
+          }
+        }
+      }
+    }
+  }
+  assert.ok(tried >= 5, `only ${tried} noun phrases were exercised`);
 });

@@ -1,5 +1,5 @@
 import { NOTHING_ASKED, type Asked } from './asked';
-import { brokenJoin } from './grammar';
+import { brokenJoin, isFunctionWord, isPreposition, opensNounPhrase } from './grammar';
 import type { ResolvedBullet } from './provenance';
 import { patternFor, waysOfWriting } from './requirementMatch';
 
@@ -133,6 +133,38 @@ export function withoutSpan(text: string, span: string): string | null {
    * was flagged. Declining here sends the caller to the person's own line.
    */
   if (brokenJoin(out)) return null;
+
+  /*
+   * And a cut that takes the noun out of a noun phrase.
+   *
+   * "…by designing and implementing a single-pass in the document-generation
+   * pipeline" — the span was the noun ("input-escaping function…") and what is
+   * left is an article, its adjective, and a preposition with nothing between
+   * them. No two function words touch, so brokenJoin cannot see it; only the
+   * cut knows a noun was taken out from between them.
+   *
+   * So: an article or determiner within the last three words before the cut,
+   * only content words between it and the cut, the span itself opening on a
+   * content word, and a preposition or the end straight after. Taking out a
+   * whole prepositional phrase — "a dashboard [with live alerts] for ops" —
+   * starts on a preposition and is left alone. A false alarm here costs a
+   * rewrite and puts their own sentence back; a miss prints the fragment.
+   */
+  {
+    const before = text.slice(0, at).trim().split(/\s+/).filter(Boolean);
+    const after = text.slice(at + span.length).trim();
+    const firstAfter = after.split(/\s+/)[0] ?? '';
+    const spanOpensOnContent = !isFunctionWord(span.trim().split(/\s+/)[0] ?? '');
+    const closes = after === '' || /^[,;:.]/.test(after) || isPreposition(firstAfter);
+    if (spanOpensOnContent && closes) {
+      for (let back = 1; back <= 3 && back <= before.length; back += 1) {
+        const word = before[before.length - back];
+        if (/[,;:.()]$/.test(word)) break;
+        if (opensNounPhrase(word)) return null;
+        if (isFunctionWord(word)) break;
+      }
+    }
+  }
   // Nothing left worth printing, or so little that the bullet lost its point.
   if (out.length < 25 || out.length < text.length * 0.45) return null;
   // A sentence starts with a word, not a conjunction or a stray mark.

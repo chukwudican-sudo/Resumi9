@@ -71,3 +71,35 @@ test('empty input is not an error', () => {
   assert.equal(brokenJoin(''), null);
   assert.equal(brokenJoin(undefined as unknown as string), null);
 });
+
+test('a sentence ending on a word that needs something after it is caught', () => {
+  // Invented, with the shape of a real one: the end of the sentence cut away.
+  assert.equal(brokenJoin('Wrote an escaping function that closed an injection gap in the'), 'ends on "the"');
+  assert.equal(brokenJoin('Kept a shared board for daily standups under a'), 'ends on "a"');
+  assert.equal(brokenJoin('Worked alongside a small team, understanding and extending an'), 'ends on "an"');
+  assert.equal(brokenJoin('Cut onboarding time for new hires and'), 'ends on "and"');
+  // A preposition can end a sentence; these are fine.
+  assert.equal(brokenJoin('Reported which features the model actually leaned on'), null);
+  assert.equal(brokenJoin('Chose the queue the team already relied on'), null);
+  assert.equal(brokenJoin('Moved every report into their'), 'ends on "their"');
+});
+
+test('a preposition or article straight before a comma is caught', () => {
+  // The first item of a list cut out, leaving its preposition holding a comma.
+  assert.equal(brokenJoin('Gates every release on, page fit and posting coverage'), 'on,');
+  assert.equal(brokenJoin('Kept retention at 95% through, clear communication and follow-ups'), 'through,');
+  assert.equal(brokenJoin('Worked alongside a small team of, from launch onward'), 'of,');
+  assert.equal(brokenJoin('Designed it using an, schema-constrained approach'), 'an,');
+});
+
+test('a sentence that ends properly, or uses a comma properly, is left alone', () => {
+  for (const sentence of [
+    'Gates every release on honesty, page fit and posting coverage',
+    'Shipped the release in two weeks, ahead of schedule.',
+    'Wrote the runbook the team still uses.',
+    'Cut costs by a third, mostly through caching',
+    'Led onboarding for new hires in Toronto, Ottawa and Montreal',
+  ]) {
+    assert.equal(brokenJoin(sentence), null, sentence);
+  }
+});

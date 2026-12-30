@@ -110,15 +110,34 @@ test('a posting saying "cloud" counts for the cloud platforms', () => {
   assert.deepEqual(choice.skills.map((g) => g.category), ['Cloud'], 'the one line printed should be the cloud one');
 });
 
-test('what the resume backs up is preferred over what it does not', () => {
-  const groups: SkillGroup[] = [{ category: 'Tools', items: 'Alpha, Beta, Gamma, Delta, Epsilon' }];
+test('past their first few, what the resume backs up is preferred over what it does not', () => {
+  // A line's first few are theirs, in their order. The room after that goes
+  // to what something on the page demonstrates.
+  const groups: SkillGroup[] = [{ category: 'Tools', items: 'Alpha, Beta, Gamma, Delta, Echo, Foxtrot, Golf, Hotel' }];
   const choice = skillsFor({
     groups,
     posting: '',
-    resumeText: 'Built the Delta pipeline and migrated it to Epsilon.',
-    cap: { lines: 1, terms: 2 },
+    resumeText: 'Built the Golf pipeline and migrated it to Hotel.',
+    cap: { lines: 1, terms: 6 },
   });
-  assert.deepEqual(terms(choice.skills), ['Delta', 'Epsilon']);
+  assert.deepEqual(terms(choice.skills), ['Alpha', 'Beta', 'Gamma', 'Delta', 'Golf', 'Hotel']);
+});
+
+test('a line\'s first few follow their order even when the page never says the word', () => {
+  // SQL listed fourth, bullets saying only "PostgreSQL": SQL still makes the
+  // line, ahead of later items the page happens to mention.
+  const groups: SkillGroup[] = [
+    { category: 'Languages', items: 'JavaScript, TypeScript, Python, SQL, Java, C++, HTML/CSS, C#' },
+    { category: 'Databases', items: 'Database Design, PostgreSQL, Data Modeling' },
+  ];
+  const choice = skillsFor({
+    groups,
+    posting: 'Database analyst. Database design and data modeling.',
+    resumeText: 'Wrote Python, Java and HTML/CSS; designed a PostgreSQL schema.',
+    cap: { lines: 2, terms: 8 },
+  });
+  const languages = splitTerms(choice.skills.find((g) => g.category === 'Languages')!.items);
+  assert.deepEqual(languages.slice(0, 4), ['JavaScript', 'TypeScript', 'Python', 'SQL']);
 });
 
 test('with nothing to go on, their own order decides', () => {
@@ -349,4 +368,18 @@ test('"work across teams" is not a posting asking for Microsoft Teams', () => {
   assert.ok(!printed.includes('Microsoft Word'), 'words is not Microsoft Word');
   const named = terms(run(groups, 'Daily standups happen on Microsoft Teams.').skills);
   assert.ok(named.includes('Microsoft Teams'));
+});
+
+test('lines print in their own group order', () => {
+  // Most-asked-first put a person's first group at the bottom on any posting
+  // that did not name it. Asked-for terms still lead within each line.
+  const groups: SkillGroup[] = [
+    { category: 'Languages', items: 'Python, SQL, Go' },
+    { category: 'Databases', items: 'PostgreSQL, Database Design, Data Modeling' },
+    { category: 'Data', items: 'Data Pipelines, Data Integration, Airflow' },
+  ];
+  const choice = run(groups, 'Database design, data modeling, data integration, data pipelines.');
+  assert.deepEqual(choice.skills.map((g) => g.category), ['Languages', 'Databases', 'Data']);
+  const databases = choice.skills.find((g) => g.category === 'Databases')!;
+  assert.match(databases.items, /^(Database Design|Data Modeling)/, `asked terms lead the line: ${databases.items}`);
 });

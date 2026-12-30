@@ -197,6 +197,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
     effectivePageLimit(prefs, rules.map((r) => ({ id: r.id, text: r.text, check: (r.check as RuleCheck) ?? null })));
   const limitFrom = () => (limit().source === 'setting' ? ('setting' as const) : ('rule' as const));
   const cap = skillsCap(prefs);
+  // Their first group's line, protected from the page cuts and the cap on an
+  // edit the same way it is on a tailor.
+  const firstLine = cap.lines >= 2 ? (profile?.resumeStructure as ResumeStructure | null)?.skills?.[0]?.category : undefined;
 
   /** The posting as one string, for everything that scores relevance against it. */
   const postingText = [posting?.description ?? '', ((posting?.requirements as string[]) ?? []).join(' ')].join(' \n ');
@@ -334,6 +337,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       targetIsTheirs: limit().theirs,
       targetFrom: limitFrom(),
       maxSkillLines: cap.lines,
+      keepSkillLine: firstLine,
       thinToFit: pageChoice === null ? undefined : pageChoice === 'thin',
       cuts: [],
       posting: postingText,
@@ -448,6 +452,8 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       thinToFit: pageChoice === null ? undefined : pageChoice === 'thin',
       // The number came from the person, not from the app's reading of a rule.
       targetIsTheirs: true,
+      maxSkillLines: cap.lines,
+      keepSkillLine: firstLine,
       cuts: [],
       posting: postingText,
       pinned: presencePins(pins),
@@ -911,6 +917,7 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
           targetIsTheirs,
           targetFrom: limitFrom(),
           maxSkillLines: cap.lines,
+          keepSkillLine: firstLine,
           cuts: [],
           posting: postingText,
           pinned: presencePins(alsoPinned(restore.entries.map((e) => pinEntry(e.section, e.name)))),
@@ -953,7 +960,9 @@ export async function POST(req: NextRequest, { params }: { params: { id: string 
       .map((g) => String(g?.category ?? '').trim())
       .filter((category) => category && !before.has(category.toLowerCase()))
       .map((category) => ({ place: 'skills' as const, text: category, label: category }));
-    const capped = refit ? null : cappedSkills(refitted, postingText, presencePins([...pins, ...justAdded]), cap.lines);
+    const capped = refit
+      ? null
+      : cappedSkills(refitted, postingText, presencePins([...pins, ...justAdded]), cap.lines, firstLine);
     const fitted = capped?.structure ?? refitted;
     const pages = refit ? refit.pages : affords(deadline, COMPILE_ESTIMATE_MS) ? await measure(edited) : null;
     /*

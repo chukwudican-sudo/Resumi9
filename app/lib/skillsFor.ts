@@ -386,13 +386,17 @@ export function skillsFor(input: SkillsInput): SkillsChoice {
   for (const g of lines) {
     const own = candidates
       .filter((t) => t.group === g && !chosen.includes(t))
-      .sort(
-        (a, b) =>
-          leadRank(a) - leadRank(b) ||
-          Number(b.asked) - Number(a.asked) ||
-          Number(b.backed) - Number(a.backed) ||
-          a.index - b.index,
-      );
+      /*
+       * Their own first items, as listed — not "backed by the page" first.
+       *
+       * Ranking backed items ahead put Java and HTML/CSS on a Database
+       * Analyst resume and left SQL off: their bullets say "PostgreSQL", never
+       * the bare word, so SQL counted as unbacked and lost its place in the
+       * line it was fourth in. Their order is their own statement of what
+       * matters; "backed" is a literal word search, and it only gets to rank
+       * the tail.
+       */
+      .sort((a, b) => leadRank(a) - leadRank(b) || Number(b.asked) - Number(a.asked) || a.index - b.index);
     for (const t of own) {
       if (onLine(g) >= share || counted() >= input.cap.terms) break;
       take(t);
@@ -460,8 +464,13 @@ export function skillsFor(input: SkillsInput): SkillsChoice {
    * stands. Within a group, what was asked for leads and the rest keep the
    * order they wrote it in.
    */
-  const askedOnPage = (g: number) => chosen.filter((t) => t.group === g && t.asked).length;
-  const groupOrder = [...openGroups].sort((a, b) => askedOnPage(b) - askedOnPage(a) || a - b);
+  /*
+   * In THEIR order. Lines used to be printed most-asked first, which put a
+   * person's first group at the bottom on any posting that did not name it —
+   * the one line they had said leads. What the posting asked for still leads
+   * within each line.
+   */
+  const groupOrder = [...openGroups].sort((a, b) => a - b);
   const skills: SkillGroup[] = groupOrder
     .map((g) => ({
       category: groups[g].category,

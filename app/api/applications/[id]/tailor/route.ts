@@ -487,6 +487,9 @@ export async function POST(_request: Request, { params }: { params: { id: string
       target: limit.target,
       targetFrom: limit.source === 'setting' ? 'setting' : 'rule',
       maxSkillLines: cap.lines,
+      // Their first group's line, which skillsFor guaranteed and the page may
+      // not take back. Only when there are two lines or more, as skillsFor.
+      keepSkillLine: cap.lines >= 2 ? skillGroups[0]?.category : undefined,
       /*
        * Which they would rather have when the limit and the detail on the page
        * cannot both be had. Undefined is somebody who has never been asked, and

@@ -1,4 +1,4 @@
-import { categoryTerms, namesEntry, splitTerms } from './names';
+import { categoryTerms, namesEntry, splitTerms, withoutAside } from './names';
 import { missingPins, pinNames, pinnedOverLine, type Pin } from './pins';
 import type { CutTarget } from './provenance';
 import { patternFor, waysOfWriting } from './requirementMatch';
@@ -168,6 +168,15 @@ export interface FitOptions {
    * quietly taken off by a number they never saw.
    */
   maxSkillLines?: number;
+  /**
+   * The skills line no page cut may drop: the heading of their first group.
+   *
+   * skillsFor guarantees their first group a line, and the fitter undid it one
+   * step later on a real resume — it needed a line back and took the one that
+   * answered the posting least, which is exactly the one the guarantee is for.
+   * When the page needs a skills line back, another line goes instead.
+   */
+  keepSkillLine?: string;
   /** What may go, least relevant first. */
   cuts: CutTarget[];
   /**
@@ -368,6 +377,11 @@ function usableCuts(
    * and never without the person having asked for it — see `fitToPages`.
    */
   protectStrongest = 0,
+  /**
+   * The skills line no cut may drop: their first group, by index on this
+   * structure, or -1. See FitOptions.keepSkillLine.
+   */
+  protectedSkillLine = -1,
 ): { cuts: ResolvedCut[]; ranked: number } {
   // Working copies, so the simulation can spend bullets as it goes and know
   // what each entry has left by the time a later cut asks.
@@ -594,9 +608,25 @@ function usableCuts(
    * page, and a job is the dearest; the fitter was spending them the wrong way
    * round because this was the only one it could not reach.
    */
+  /*
+   * Whole lines — never the protected one.
+   *
+   * On a real re-tailor the fitter needed one line back and took the one that
+   * answered the posting least: Languages, which skillsFor had just guaranteed
+   * a line because it is the person's first group. The guarantee lasted one
+   * step. A line the app promised is not the fitter's to spend.
+   *
+   * Shortening lines term by term was tried here and taken out, measured on
+   * a real re-tailor. The search below keeps the shortest PREFIX of this list
+   * that fits, so every cut placed early comes along whenever a later one is
+   * needed — and a skill term almost never frees a printed line. With term
+   * cuts ahead of entries, dropping two jobs also took PostgreSQL, SQL,
+   * Supabase and ten more off a Database Analyst resume, leaving seven terms.
+   */
   const sheddable = (structure.skills ?? []).length - MIN_SKILL_LINES;
   if (sheddable > 0) {
     weakestLines(structure, posting)
+      .filter((line) => line.i !== protectedSkillLine)
       .slice(0, sheddable)
       .forEach((line) => usable.push({ section: 'skills', index: line.i, text: null, name: line.name }));
   }
@@ -748,14 +778,18 @@ export function cappedSkills(
   posting: string,
   pinned: readonly Pin[],
   maxLines: number = MAX_SKILL_LINES,
+  /** A line the cap may not drop — their first group. */
+  keepLine?: string,
 ): { structure: ResumeStructure; dropped: string[] } {
   const lines = structure.skills ?? [];
   if (lines.length <= maxLines) return { structure, dropped: [] };
 
   const spare = lines.length - maxLines;
   const gone = new Set<number>();
+  const kept = keepLine ? lines.findIndex((g) => norm(g?.category) === norm(keepLine)) : -1;
   for (const line of weakestLines(structure, posting)) {
     if (gone.size >= spare) break;
+    if (line.i === kept) continue;
     const without = { ...structure, skills: lines.filter((_, i) => i !== line.i && !gone.has(i)) };
     if (missingPins(without, pinned).length) continue;
     gone.add(line.i);
@@ -805,10 +839,12 @@ function applyCuts(structure: ResumeStructure, cuts: ResolvedCut[]): ResumeStruc
   const dropped: Record<Section, Set<number>> = { experience: new Set(), projects: new Set() };
   const bullets: Record<Section, Map<number, string[]>> = { experience: new Map(), projects: new Map() };
   const skillsGone = new Set<number>();
+  const termsGone = new Map<number, string[]>();
 
   for (const cut of cuts) {
     if (cut.section === 'skills') {
-      skillsGone.add(cut.index);
+      if (cut.text === null) skillsGone.add(cut.index);
+      else termsGone.set(cut.index, [...(termsGone.get(cut.index) ?? []), cut.text]);
       continue;
     }
     if (cut.text === null) {
@@ -824,7 +860,13 @@ function applyCuts(structure: ResumeStructure, cuts: ResolvedCut[]): ResumeStruc
     ...structure,
     experience: trim(structure.experience ?? [], dropped.experience, bullets.experience),
     projects: trim(structure.projects ?? [], dropped.projects, bullets.projects),
-    skills: (structure.skills ?? []).filter((_, i) => !skillsGone.has(i)),
+    skills: (structure.skills ?? [])
+      .map((group, i) => {
+        const off = termsGone.get(i);
+        if (!off) return group;
+        return { ...group, items: splitTerms(String(group?.items ?? '')).filter((t) => !off.includes(t)).join(', ') };
+      })
+      .filter((group, i) => !skillsGone.has(i) && String(group?.items ?? '').trim()),
   };
 }
 
@@ -854,7 +896,9 @@ function describe(cuts: ResolvedCut[], target: number): string[] {
 
   // Bullets inside an entry that went are not counted: they were not a choice,
   // and claiming them would overstate what the person actually gave up.
-  const trimmed = cuts.filter((c) => c.text !== null && !dropped.has(`${c.section}:${c.index}`)).length;
+  const trimmed = cuts.filter(
+    (c) => c.text !== null && c.section !== 'skills' && !dropped.has(`${c.section}:${c.index}`),
+  ).length;
   if (trimmed) {
     lines.push(
       `Cut ${trimmed} ${trimmed === 1 ? 'bullet' : 'bullets'} to fit ${pagesWord(target)} — the ones ranked least relevant to this posting.`,
@@ -900,7 +944,7 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
    * The longest section on the page was sized by whether something else ran
    * over, which is nobody's decision.
    */
-  const capped = cappedSkills(structure, opts.posting ?? '', pinned, opts.maxSkillLines);
+  const capped = cappedSkills(structure, opts.posting ?? '', pinned, opts.maxSkillLines, opts.keepSkillLine);
   structure = capped.structure;
   const capLog = capped.dropped.length
     ? [
@@ -930,7 +974,10 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
   // Attributed to a rule only when a rule said it. See rules.ts/limitPhrase.
   const tooLong = `This runs to ${pagesWord(pages)} and ${limitWords()}.`;
 
-  const all = usableCuts(structure, opts.cuts, opts.posting ?? '');
+  const keptLine = opts.keepSkillLine
+    ? (structure.skills ?? []).findIndex((g) => norm(g?.category) === norm(opts.keepSkillLine))
+    : -1;
+  const all = usableCuts(structure, opts.cuts, opts.posting ?? '', MIN_BULLETS, MIN_PROJECTS, 0, keptLine);
   const ranked = all.ranked;
   /*
    * Cuts that would spend a pin, taken off the table before anything is
@@ -1084,7 +1131,7 @@ export async function fitToPages(structure: ResumeStructure, opts: FitOptions): 
     if (attempt !== null && attempt.pages <= opts.target) break;
     if (!opts.affords()) break;
     const wider = spendable(
-      usableCuts(structure, opts.cuts, opts.posting ?? '', rung.minBullets, rung.minProjects, rung.protect).cuts,
+      usableCuts(structure, opts.cuts, opts.posting ?? '', rung.minBullets, rung.minProjects, rung.protect, keptLine).cuts,
     );
     if (wider.length <= (attempt?.cuts.length ?? 0)) continue;
     const tried = await takeAll(wider);
