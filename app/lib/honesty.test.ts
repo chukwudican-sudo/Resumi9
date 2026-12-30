@@ -1109,3 +1109,94 @@ test('the profile does not launder a bullet it says nothing about', () => {
   assert.equal(flags.length, 1);
   assert.match(flags[0].reason, /not based on anything/);
 });
+
+/*
+ * ---------------------------------------------------------------------------
+ * A bullet that does not read as a sentence is never printed.
+ *
+ * Invented sentences with the shapes of two real ones: a clause cut out from
+ * between two joiners, leaving "and by" or "that and" touching. `withoutSpan`
+ * checked the end of what was left and never the middle.
+ * ---------------------------------------------------------------------------
+ */
+
+test('a cut that leaves two joiners touching is declined', () => {
+  assert.equal(
+    withoutSpan(
+      'Enforced per-tenant data isolation and tenant-scoped access control by designing a twelve-table row-level schema',
+      'tenant-scoped access control',
+    ),
+    null,
+  );
+  assert.equal(
+    withoutSpan(
+      'Wrote an independent checker that continuously monitors and verifies four ledger invariants against the replay log',
+      'continuously monitors',
+    ),
+    null,
+  );
+});
+
+test('a clean cut is still taken', () => {
+  // The check must not cost the cuts that were fine: a span with real words
+  // either side of it leaves a sentence.
+  const kept = withoutSpan(
+    'Rebuilt the nightly export with strong attention to detail so it finishes before the morning standup',
+    ' with strong attention to detail',
+  );
+  assert.equal(kept, 'Rebuilt the nightly export so it finishes before the morning standup');
+});
+
+test('a broken rewrite goes back to the person\'s own sentence, and says why', () => {
+  const own = 'Wrote three scripts that flag stale records in the warehouse';
+  const flags = checkBullets([bullet({ text: 'Wrote three scripts to and flag stale records in the warehouse', evidence: [own] })]);
+  assert.equal(flags.length, 1);
+  assert.equal(flags[0].revertTo, own);
+  assert.match(flags[0].reason, /did not read as a sentence/);
+
+  const structure = {
+    ...EMPTY,
+    experience: [{ ...EMPTY.experience[0], bullets: ['Wrote three scripts to and flag stale records in the warehouse'] }],
+  };
+  const { structure: fixed, log } = applyFlags(structure, flags);
+  assert.deepEqual(fixed.experience[0].bullets, [own]);
+  assert.match(log.join(' '), /did not read as a sentence/);
+  assert.doesNotMatch(log.join(' '), /added something your profile does not say/, 'that is not why it went back');
+});
+
+test('their own sentence is never second-guessed', () => {
+  // The floor is what they wrote. Even if their own line tripped the check,
+  // there is nothing better to fall back to, so nothing is flagged.
+  const own = 'Kept the stall stocked and for the market on time';
+  const flags = checkBullets([bullet({ text: own, evidence: [own], changed: false })]);
+  assert.equal(flags.length, 0);
+});
+
+/*
+ * Across several people, not one.
+ *
+ * Every bullet of every fixture profile, rewritten the way the broken ones
+ * were: a claim the profile does not support wedged in before the first
+ * preposition, joined with "and". The honesty check names the claim as a span
+ * to cut. Whatever comes back — the cut, or their own sentence — must read.
+ */
+test('a cut never leaves a broken join, on any fixture profile', async () => {
+  const { PEOPLE } = await import('./fixtures/people');
+  const { brokenJoin } = await import('./grammar');
+  let tried = 0;
+  for (const person of PEOPLE) {
+    for (const entry of [...(person.profile.experience ?? []), ...(person.profile.projects ?? [])]) {
+      for (const own of entry.bullets ?? []) {
+        const words = own.split(' ');
+        const at = words.findIndex((w, i) => i > 2 && /^(by|with|for|to|in|on|across|from|that)$/i.test(w));
+        if (at === -1) continue;
+        const claim = 'cross-functional stakeholder alignment';
+        const rewrite = [...words.slice(0, at), 'and', claim, ...words.slice(at)].join(' ');
+        const back = withoutSpan(rewrite, claim) ?? own;
+        tried += 1;
+        assert.equal(brokenJoin(back), null, `${person.name}: "${back}"`);
+      }
+    }
+  }
+  assert.ok(tried >= 30, `only ${tried} bullets were exercised`);
+});

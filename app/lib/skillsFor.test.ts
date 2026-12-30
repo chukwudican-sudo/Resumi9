@@ -195,20 +195,52 @@ test('no profile skills is no skills section, and nothing throws', () => {
   assert.deepEqual(run([{ category: 'Empty', items: '' }], 'Anything.').skills, []);
 });
 
-test('the rest of a group the posting asked about fills before a group it did not', () => {
+test('their first group is printed even when the posting names none of it', () => {
   /*
-   * Filling by their order alone, a backend posting got the whole Frontend
-   * line — listed second — while Kubernetes and Terraform went for lack of
-   * room. Once the posting asks for something in a group, the rest of that
-   * group is the likeliest place for whatever else it cares about.
+   * The real one: a Database Analyst posting that asked for "database design"
+   * and "data integration" — never the word SQL — printed 24 skills across
+   * three lines and no Languages line at all, on the resume of somebody who
+   * lists Languages first. The posting's groups took every line.
    */
-  const choice = run(HUGE, 'Backend engineer. Python, FastAPI, PostgreSQL, Docker, AWS. REST APIs.');
-  const printed = terms(choice.skills);
-  for (const t of ['Kubernetes', 'Terraform', 'GitHub Actions', 'Redis']) {
-    assert.ok(printed.includes(t), `${t} sits in a group the posting asked about and was left out`);
-  }
+  const groups: SkillGroup[] = [
+    { category: 'Languages', items: 'JavaScript, TypeScript, Python, SQL, Java, C++' },
+    { category: 'Frontend', items: 'React, Next.js, Vue' },
+    { category: 'Databases', items: 'Database Design, Data Modeling, PostgreSQL, Supabase, Row-Level Security, Indexing, Migrations, Backups, Replication' },
+    { category: 'Data', items: 'Data Pipelines, Data Integration, Dashboards, Power BI, Airflow, dbt, Spark, Kafka, Snowflake' },
+    { category: 'Tools', items: 'Data Governance, Git, GitHub, Docker, Jira, Confluence, Postman, Linux' },
+  ];
+  const posting = 'Database analyst. Database design, database management, data integration, data governance, production support.';
+  const choice = run(groups, posting, { resumeText: 'Wrote SQL and Python to migrate PostgreSQL tables' });
+  const languages = choice.skills.find((g) => g.category === 'Languages');
+  assert.ok(languages, `no Languages line: ${choice.skills.map((g) => g.category).join(', ')}`);
+  const items = splitTerms(languages!.items);
+  assert.ok(items.length >= 3, `Languages had only ${items.join(', ')}`);
+  // What the resume backs up leads the share, then their own order.
+  assert.ok(items.includes('SQL') && items.includes('Python'), `SQL and Python are backed by the page: ${items.join(', ')}`);
+});
+
+test('a line opened only to represent a top group gets a few items, not a full line', () => {
+  // Topping it up is how a trade desk resume came to list eight frontend
+  // frameworks: second in their order, never asked for, filled by the tail.
+  const choice = run(HUGE, 'Support analyst on a trading desk. SQL, Python, Excel, Microsoft Office.');
   const frontend = choice.skills.find((g) => g.category === 'Frontend');
-  assert.ok(!frontend || splitTerms(frontend.items).length <= 2, `Frontend took ${frontend?.items}`);
+  if (frontend) assert.ok(splitTerms(frontend.items).length <= 4, `Frontend took ${frontend.items}`);
+  const languages = choice.skills.find((g) => g.category === 'Languages');
+  assert.ok(languages && splitTerms(languages.items).length >= 4, 'their first group is the one the tail extends');
+});
+
+test('the unasked tail follows their group order, not only the groups the posting touched', () => {
+  // Nothing in Languages is asked for here, and it is their first group, so
+  // it is extended before a later group the posting happens to touch once.
+  const groups: SkillGroup[] = [
+    { category: 'Languages', items: 'Python, Go, Rust, Java, Kotlin, Swift, Ruby, Scala' },
+    { category: 'Ops', items: 'Terraform, Ansible, Helm, Vault, Consul, Nomad, Packer, Vagrant' },
+  ];
+  const choice = run(groups, 'Infrastructure role. Terraform.', { cap: { lines: 2, terms: 10 } });
+  const languages = splitTerms(choice.skills.find((g) => g.category === 'Languages')?.items ?? '');
+  const ops = splitTerms(choice.skills.find((g) => g.category === 'Ops')?.items ?? '');
+  assert.ok(ops.includes('Terraform'), 'what was asked for is still on');
+  assert.ok(languages.length >= ops.length - 1, `Languages ${languages.length}, Ops ${ops.length}`);
 });
 
 test('no single line swallows the cap', () => {
@@ -292,4 +324,29 @@ test('no line is opened for a single skill nobody asked for', () => {
   // But a single term the posting asked for still gets its line.
   const asked = run(groups, 'Python, SQL and Angular.', { cap: { lines: 3, terms: 9 } });
   assert.ok(asked.skills.some((g) => g.category === 'Frontend'));
+});
+
+test('chat and meeting tools are filler unless the posting names them', () => {
+  const groups: SkillGroup[] = [{ category: 'Tools', items: 'Git, Jira, Microsoft Teams, Slack, Zoom, Google Meet, Docker' }];
+  const printed = terms(run(groups, 'Backend role. Git and Docker.').skills);
+  for (const tool of ['Microsoft Teams', 'Slack', 'Zoom', 'Google Meet']) {
+    assert.ok(!printed.includes(tool), `${tool} printed as a skill`);
+  }
+  const asks = terms(run(groups, 'You will run our Slack workspace and Zoom webinars.').skills);
+  assert.ok(asks.includes('Slack') && asks.includes('Zoom'), 'a posting that names them keeps them');
+});
+
+test('"work across teams" is not a posting asking for Microsoft Teams', () => {
+  /*
+   * The matcher strips a vendor prefix, so "Microsoft Teams" is also written
+   * "teams" — and a real Database Analyst posting about working across teams
+   * printed Microsoft Teams as a skill. To rescue a filler term the posting has
+   * to say its name.
+   */
+  const groups: SkillGroup[] = [{ category: 'Tools', items: 'Git, Microsoft Teams, Microsoft Word, Docker' }];
+  const printed = terms(run(groups, 'You will collaborate across teams and put your findings into words.').skills);
+  assert.ok(!printed.includes('Microsoft Teams'), 'teams is not Microsoft Teams');
+  assert.ok(!printed.includes('Microsoft Word'), 'words is not Microsoft Word');
+  const named = terms(run(groups, 'Daily standups happen on Microsoft Teams.').skills);
+  assert.ok(named.includes('Microsoft Teams'));
 });

@@ -1,4 +1,5 @@
 import { NOTHING_ASKED, type Asked } from './asked';
+import { brokenJoin } from './grammar';
 import type { ResolvedBullet } from './provenance';
 import { patternFor, waysOfWriting } from './requirementMatch';
 
@@ -48,6 +49,8 @@ export interface Flag {
    * answer.
    */
   cut?: string;
+  /** Reverted because the rewrite did not read as a sentence, not for a claim. */
+  grammar?: boolean;
 }
 
 /**
@@ -118,6 +121,18 @@ export function withoutSpan(text: string, span: string): string | null {
     text.slice(text.indexOf(span) + span.length).trim(),
   );
   if (startsRightAfterTheVerb && closesWithPreposition) return null;
+  /*
+   * And a cut that leaves two function words touching in the MIDDLE.
+   *
+   * Everything above looks at the end of what is left, and these were not at
+   * the end. Two real tailored bullets: "…data isolation and by designing…"
+   * and "…an independent auditor that and verifies…" — a clause taken out
+   * from between two joiners, leaving them side by side. Run over every
+   * rewritten bullet printed in sixty days, 20 of 1,026 had a join like this,
+   * and every one was broken; over 454 bullets people wrote themselves, none
+   * was flagged. Declining here sends the caller to the person's own line.
+   */
+  if (brokenJoin(out)) return null;
   // Nothing left worth printing, or so little that the bullet lost its point.
   if (out.length < 25 || out.length < text.length * 0.45) return null;
   // A sentence starts with a word, not a conjunction or a stray mark.
@@ -690,6 +705,22 @@ export function checkBullets(
       }
     }
 
+    /*
+     * A rewrite that does not read as a sentence goes back to their own line.
+     *
+     * Not every broken join is the honesty check's doing — "Built a that kills
+     * services" and "Built an in CI" arrived from the model already missing the
+     * noun. Whatever produced it, a sentence with "the and" or "to and" in it
+     * is not printed under somebody's name. Only rewrites: their own sentence
+     * is the floor and is never second-guessed, which is also why this checks
+     * the fallback is not broken itself before choosing it.
+     */
+    const broken = brokenJoin(bullet.text);
+    if (broken && bullet.text !== fallback && fallback && !brokenJoin(fallback)) {
+      flags.push({ text: bullet.text, revertTo: fallback, reason: `did not read as a sentence ("${broken}")`, grammar: true });
+      continue;
+    }
+
     // A fact carried in from another entry. The project folded into the job of
     // the same name, which then showed the same work twice.
     if (bullet.moved) {
@@ -852,7 +883,10 @@ export function applyFlags<T extends { experience?: any[]; projects?: any[]; edu
    * that lost three tailored sentences and one that lost three adverbs.
    */
   const cut = new Set(trimmedAway);
-  const reverted = flags.filter((f) => f.revertTo && !cut.has(f.text)).length;
+  const reverted = flags.filter((f) => f.revertTo && !cut.has(f.text) && !f.grammar).length;
+  // Said apart: "the rewrite had added something your profile does not say"
+  // is not why these went back, and the log line is the person's record.
+  const unreadable = flags.filter((f) => f.revertTo && !cut.has(f.text) && f.grammar).length;
   const removed = flags.filter((f) => !f.revertTo).length;
   const log: string[] = [];
   if (cut.size) {
@@ -861,6 +895,11 @@ export function applyFlags<T extends { experience?: any[]; projects?: any[]; edu
     );
   }
   if (reverted) log.push(`Put ${reverted} ${reverted === 1 ? 'bullet' : 'bullets'} back in your own words — the rewrite had added something your profile does not say.`);
+  if (unreadable) {
+    log.push(
+      `Put ${unreadable} ${unreadable === 1 ? 'bullet' : 'bullets'} back in your own words — the rewrite did not read as a sentence.`,
+    );
+  }
   if (removed) log.push(`Removed ${removed} ${removed === 1 ? 'bullet' : 'bullets'} that ${removed === 1 ? 'was' : 'were'} not based on anything in ${sourceLabel}.`);
   if (emptied.length) {
     log.push(

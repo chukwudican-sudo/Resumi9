@@ -111,7 +111,9 @@ const FILLER = new Set([
   'interpersonal skills', 'creativity', 'self-motivated', 'fast learner', 'quick learner',
   'microsoft office', 'ms office', 'microsoft 365', 'office 365', 'microsoft office suite',
   'microsoft word', 'ms word', 'word', 'powerpoint', 'microsoft powerpoint', 'ms powerpoint',
-  'outlook', 'microsoft outlook', 'microsoft teams', 'teams',
+  'outlook', 'microsoft outlook',
+  // Chat and meeting tools: everybody who has had a job has used one.
+  'microsoft teams', 'ms teams', 'teams', 'slack', 'zoom', 'google meet', 'skype', 'webex', 'discord',
   'google workspace', 'g suite', 'gsuite', 'google suite', 'google docs', 'google slides',
   'windows', 'windows 10', 'windows 11', 'microsoft windows', 'macos', 'mac os', 'os x',
   'internet research', 'email', 'typing',
@@ -166,6 +168,9 @@ const SAME: readonly (readonly string[])[] = [
   ['machine learning', 'ml'],
   ['natural language processing', 'nlp'],
   ['visual studio code', 'vs code', 'vscode'],
+  ['microsoft teams', 'ms teams'],
+  ['microsoft word', 'ms word'],
+  ['powerpoint', 'microsoft powerpoint', 'ms powerpoint'],
   ['ci/cd', 'ci cd', 'cicd'],
   ['rest api', 'rest apis', 'restful api', 'restful apis'],
 ];
@@ -226,6 +231,22 @@ export function skillsFor(input: SkillsInput): SkillsChoice {
   const posting = input.posting ?? '';
   const named = (term: string) =>
     posting.trim() !== '' && waysOfWriting(withoutAside(term)).some((way) => patternFor(way).test(posting));
+  /*
+   * Whether the posting names this exact thing — for letting filler or an
+   * assistant through, which needs more than the ranking does.
+   *
+   * The ordinary test strips a vendor prefix, so "Microsoft Teams" is also
+   * written "teams" — and a posting that says "work across teams" then
+   * counted as asking for Microsoft Teams, which printed on a real Database
+   * Analyst resume. To rescue a term from the filler list, the posting has to
+   * say it: the full name, or a spelling listed with it in SAME.
+   */
+  const strictlyNamed = (term: string) => {
+    if (!posting.trim()) return false;
+    const base = withoutAside(term).trim().toLowerCase();
+    const spellings = [base, ...(SAME.find((g) => g.includes(base)) ?? [])];
+    return spellings.some((way) => patternFor(way).test(posting));
+  };
   const related = (term: string) => {
     if (!posting.trim()) return false;
     const ways = new Set(waysOfWriting(withoutAside(term)));
@@ -269,9 +290,11 @@ export function skillsFor(input: SkillsInput): SkillsChoice {
       const wanted = keep.has(key);
 
       if (drop.has(key) && !wanted) return void omitted.removed.push(text);
-      if (!asked && !wanted) {
+      if (!strictlyNamed(text) && !wanted) {
         if (ASSISTANTS.has(key)) return void omitted.assistant.push(text);
         if (FILLER.has(key)) return void omitted.filler.push(text);
+      }
+      if (!asked && !wanted) {
         if (isSentence(text)) return void omitted.sentence.push(text);
       }
 
@@ -293,105 +316,142 @@ export function skillsFor(input: SkillsInput): SkillsChoice {
   });
 
   /*
-   * The order they are picked in.
+   * The order terms are picked in, within whatever room a phase has.
    *
    * Asked for by the posting first, then backed by something on this page,
-   * then their own order — which is the only signal there is for "strongest".
-   * The Technical Skills page says so, so the order is a choice they can make
-   * on purpose rather than one the app pretends to infer.
+   * then their own order — group by group, item by item — which is the only
+   * signal there is for "strongest". The Technical Skills page says so, so it
+   * is a choice they make on purpose rather than one the app pretends to infer.
    */
   const leadRank = (t: Term) => {
     const at = lead.indexOf(keyOf(t.text));
     return at === -1 ? Number.POSITIVE_INFINITY : at;
   };
   const score = (t: Term) => (keep.has(keyOf(t.text)) ? 3 : t.asked ? 2 : t.backed ? 1 : 0);
-  /*
-   * A group the posting asked about is worth more than one it did not.
-   *
-   * Filling by their order alone, a backend posting that asked for Python,
-   * FastAPI and PostgreSQL got the person's whole Frontend line — they listed
-   * it second — while Kubernetes and Terraform went for lack of room. Once a
-   * posting has asked for something in a group, the rest of that group is the
-   * likeliest place for whatever else it cares about. Their own headings say
-   * which skills belong together; this just believes them.
-   */
-  const groupAsked = new Set(candidates.filter((t) => t.asked).map((t) => t.group));
-  const ranked = [...candidates].sort(
-    (a, b) =>
-      leadRank(a) - leadRank(b) ||
-      score(b) - score(a) ||
-      Number(groupAsked.has(b.group)) - Number(groupAsked.has(a.group)) ||
-      a.group - b.group ||
-      a.index - b.index,
-  );
+  const byRank = (a: Term, b: Term) =>
+    leadRank(a) - leadRank(b) || score(b) - score(a) || a.group - b.group || a.index - b.index;
+  const ranked = [...candidates].sort(byRank);
 
   /*
-   * Picked up to the cap, never opening more groups than it allows — and no
-   * line allowed to swallow it.
+   * Which lines print.
    *
-   * "Four lines" means four printed lines. A 24-term cap spent on one group
-   * prints a heading over three wrapped lines of tools, which is the shape this
-   * exists to stop. So past a fair share each line takes only what was asked
-   * for, and the rest of the room goes to the other lines.
+   * Their first group, always. Then the groups this posting asked about, most
+   * asked first. Then their remaining groups in THEIR order. A line a rule or
+   * the change box asked for is on regardless.
+   *
+   * This used to be decided by ranking alone, and the posting's groups took
+   * every line. A Database Analyst posting that asked for "database design"
+   * and "data integration" — never the word SQL — printed 24 skills across
+   * three lines with no Languages line at all: no Python, no SQL, no Java, on
+   * the resume of somebody who lists Languages first. A person's first group
+   * is their own statement of what they lead with; a posting not saying its
+   * words is not a reason to hide it.
    */
+  const present = [...new Set(candidates.map((t) => t.group))].sort((a, b) => a - b);
+  const askedIn = (g: number) => candidates.filter((t) => t.group === g && t.asked).length;
+  const lines: number[] = [];
+  const openLine = (g: number) => {
+    if (!lines.includes(g)) lines.push(g);
+  };
+  for (const g of present) if (keptGroups.has(g) || candidates.some((t) => t.group === g && keep.has(keyOf(t.text)))) openLine(g);
+  // Only when there are at least two lines: with one, the posting's group
+  // would have nowhere to go, and a single line should be the one it asked for.
+  if (present.length && input.cap.lines >= 2) openLine(present[0]);
+  for (const g of present.filter((g) => askedIn(g) > 0).sort((a, b) => askedIn(b) - askedIn(a) || a - b)) {
+    if (lines.length < input.cap.lines) openLine(g);
+  }
+  for (const g of present) if (lines.length < input.cap.lines) openLine(g);
+
+  /*
+   * How much of each line is spoken for before anything else.
+   *
+   * A few of each line's own first items — the asked ones lead — so a line is
+   * never a heading over a single skill and no line is starved by another.
+   * Scaled down when their cap is small, so four lines on a twelve-term cap
+   * still share the room rather than the first two taking it.
+   */
+  const share = Math.max(1, Math.min(4, Math.floor(input.cap.terms / Math.max(1, lines.length))));
   const perLine = Math.ceil(input.cap.terms / Math.max(1, input.cap.lines)) + 2;
   const chosen: Term[] = [];
-  const openGroups: number[] = [];
-  for (const term of ranked) {
-    const wanted = keep.has(keyOf(term.text));
-    const opens = !openGroups.includes(term.group);
-    // What they asked for in the change box goes on, cap or no cap. It is
-    // their resume, and the cap is a default rather than a law.
-    if (!wanted) {
-      if (chosen.filter((t) => !keep.has(keyOf(t.text))).length >= input.cap.terms) {
-        omitted.room.push(term.text);
-        continue;
-      }
-      if (opens && openGroups.length >= input.cap.lines && !keptGroups.has(term.group)) {
-        omitted.room.push(term.text);
-        continue;
-      }
-      if (!term.asked && chosen.filter((t) => t.group === term.group).length >= perLine) {
-        omitted.room.push(term.text);
-        continue;
-      }
+  const counted = () => chosen.filter((t) => !keep.has(keyOf(t.text))).length;
+  const onLine = (g: number) => chosen.filter((t) => t.group === g).length;
+  const take = (t: Term) => {
+    if (!chosen.includes(t)) chosen.push(t);
+  };
+
+  // What a rule or the change box asked for goes on, cap or no cap.
+  for (const t of ranked) if (lines.includes(t.group) && keep.has(keyOf(t.text))) take(t);
+
+  // Each line's share: its asked items first, then its own first-listed ones.
+  for (const g of lines) {
+    const own = candidates
+      .filter((t) => t.group === g && !chosen.includes(t))
+      .sort(
+        (a, b) =>
+          leadRank(a) - leadRank(b) ||
+          Number(b.asked) - Number(a.asked) ||
+          Number(b.backed) - Number(a.backed) ||
+          a.index - b.index,
+      );
+    for (const t of own) {
+      if (onLine(g) >= share || counted() >= input.cap.terms) break;
+      take(t);
     }
-    if (opens) openGroups.push(term.group);
-    chosen.push(term);
+  }
+
+  // Then everything else the posting asked for, wherever it sits.
+  for (const t of ranked) {
+    if (counted() >= input.cap.terms) break;
+    if (!t.asked || chosen.includes(t) || !lines.includes(t.group)) continue;
+    take(t);
   }
 
   /*
-   * No line for one skill nobody asked for.
+   * Then the unasked rest, in their order — backed by the page first, then
+   * group by group as they listed them.
    *
-   * Measured on a real profile: the last of four lines went to "Frontend &
-   * Mobile: Angular" on a trade desk posting — a heading over a single term,
-   * spending a printed line to say almost nothing. Decided after picking,
-   * because only then is it known which lines ended up alone: a check made
-   * while picking counted the skills that COULD join the line, not the room
-   * left for them, and let the line open anyway.
-   *
-   * Only when there are other lines. Somebody whose whole list is one line
-   * keeps it, and a lone skill the posting asked for keeps its line.
+   * Not only the groups the posting touched. Filling those first is what
+   * starved a whole Languages line on a real resume; their own order is the
+   * one statement of priority the app has, so it decides the tail.
    */
-  const loneUnasked = (g: number) => {
+  /*
+   * A line opened only so one of their top groups is represented gets its few
+   * items and no more. Topping it up to a full line is how a trade desk
+   * resume came to list eight frontend frameworks: the group came second in
+   * their order, nothing on the posting asked for it, and the tail kept
+   * filling it. Their first group and the groups the posting touched are the
+   * ones the tail extends.
+   */
+  const extendable = (g: number) => g === present[0] || askedIn(g) > 0 || keptGroups.has(g);
+  for (const t of ranked) {
+    if (counted() >= input.cap.terms) break;
+    if (chosen.includes(t) || !lines.includes(t.group)) continue;
+    if (!t.asked && onLine(t.group) >= (extendable(t.group) ? perLine : share)) continue;
+    take(t);
+  }
+
+  /*
+   * No line for one skill nobody asked for — except their first line, which
+   * is the one this whole arrangement exists to guarantee.
+   */
+  const guaranteed = input.cap.lines >= 2 ? present[0] : -1;
+  for (const g of [...lines]) {
     const on = chosen.filter((t) => t.group === g);
-    return on.length === 1 && !on[0].asked && !keep.has(keyOf(on[0].text));
-  };
-  for (const g of [...openGroups]) {
-    if (openGroups.length <= 1 || !loneUnasked(g)) continue;
-    const term = chosen.find((t) => t.group === g)!;
-    chosen.splice(chosen.indexOf(term), 1);
-    openGroups.splice(openGroups.indexOf(g), 1);
-    omitted.room.push(term.text);
+    const lone = on.length === 1 && !on[0].asked && !keep.has(keyOf(on[0].text));
+    if (lines.length > 1 && lone && g !== guaranteed) {
+      chosen.splice(chosen.indexOf(on[0]), 1);
+      lines.splice(lines.indexOf(g), 1);
+    }
   }
-  // The room that freed goes to lines already open, in the same order.
-  for (const term of ranked) {
-    if (chosen.includes(term) || !openGroups.includes(term.group)) continue;
-    if (chosen.filter((t) => !keep.has(keyOf(t.text))).length >= input.cap.terms) break;
-    if (!term.asked && chosen.filter((t) => t.group === term.group).length >= perLine) continue;
-    chosen.push(term);
-    omitted.room.splice(omitted.room.indexOf(term.text), 1);
+  // The room that frees goes to lines already open, in the same order.
+  for (const t of ranked) {
+    if (counted() >= input.cap.terms) break;
+    if (chosen.includes(t) || !lines.includes(t.group)) continue;
+    if (!t.asked && onLine(t.group) >= (extendable(t.group) ? perLine : share)) continue;
+    take(t);
   }
+  for (const t of candidates) if (!chosen.includes(t)) omitted.room.push(t.text);
+  const openGroups = lines.filter((g) => onLine(g) > 0);
 
   /*
    * Printed back in their groups.
@@ -400,8 +460,8 @@ export function skillsFor(input: SkillsInput): SkillsChoice {
    * stands. Within a group, what was asked for leads and the rest keep the
    * order they wrote it in.
    */
-  const askedIn = (g: number) => chosen.filter((t) => t.group === g && t.asked).length;
-  const groupOrder = [...openGroups].sort((a, b) => askedIn(b) - askedIn(a) || a - b);
+  const askedOnPage = (g: number) => chosen.filter((t) => t.group === g && t.asked).length;
+  const groupOrder = [...openGroups].sort((a, b) => askedOnPage(b) - askedOnPage(a) || a - b);
   const skills: SkillGroup[] = groupOrder
     .map((g) => ({
       category: groups[g].category,
